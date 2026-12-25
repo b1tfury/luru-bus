@@ -1,0 +1,585 @@
+/// Packs the timetable arena into a small byte string and back.
+///
+/// `walk` visits every word once, in an order where each value can be guessed from those before
+/// it. With a writing coder it reads the arena; with a reading coder it fills it in.
+namespace bus.pack
+
+pub fn pack(mut a: [i32]) -> Vec<u8> {
+    let c = bus.codec.Coder.writer()
+    walk(mut c, mut a)
+    c.finish()
+    let out = header_bytes(a, bus.layout.HEADER)
+    std.Vec.append_copy(mut out, c.bytes)
+    out
+}
+
+/// How many words `unpack` needs, or 0 if `data` isn't a timetable this version can read.
+pub fn words(data: [u8]) -> u64 {
+    if data.len() < bus.layout.HEADER * 4 { return 0 }
+    let h = [0i32; 32]
+    read_header(data, mut h, bus.layout.HEADER)
+    if h[0] != bus.layout.MAGIC || h[1] != bus.layout.VERSION { return 0 }
+    bus.layout.of(h).end
+}
+
+pub fn header_bytes(a: [i32], count: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..count { for k in 0..4u32 { out.push(((a[i].to_u32() >> (k * 8)) & 255).to_u8()) } }
+    out
+}
+
+pub fn read_header(data: [u8], mut a: [i32], count: u64) {
+    for i in 0..count {
+        let v: u32 = 0
+        for k in 0..4u64 { v |= data[i * 4 + k].to_u32() << (k.to_u32() * 8) }
+        a[i] = v.to_i32()
+    }
+}
+
+pub fn unpack(data: [u8], mut a: [i32]) {
+    read_header(data, mut a, bus.layout.HEADER)
+    let c = bus.codec.Coder.reader(data[bus.layout.HEADER * 4..])
+    walk(mut c, mut a)
+}
+
+priv const K_LIT: u32 = 1
+priv const K_NAME: u32 = 2
+priv const K_LAT: u32 = 3
+priv const K_LON: u32 = 4
+priv const K_CLASS: u32 = 6
+priv const K_ROUTE: u32 = 7
+priv const K_DIR: u32 = 8
+priv const K_FIRST: u32 = 9
+priv const K_NEXT: u32 = 10
+priv const K_RANK: u32 = 11
+priv const K_DT_NEW: u32 = 12
+priv const K_DT: u32 = 13
+priv const K_TRIPS: u32 = 14
+priv const K_MASK: u32 = 15
+priv const K_START: u32 = 16
+priv const K_GAP: u32 = 17
+priv const K_BENDS: u32 = 18
+priv const K_ALONG: u32 = 19
+priv const K_ACROSS: u32 = 20
+priv const K_ROUTE_LIT: u32 = 21
+priv const K_KNOWN: u32 = 22
+priv const K_BEND_RANK: u32 = 23
+priv const K_REST: u32 = 24
+priv const K_FIRST_BY: u32 = 25
+priv const K_TURN: u32 = 26
+priv const K_STEP: u32 = 27
+
+fn walk(mut c: bus.codec.Coder, mut a: [i32]) {
+    let l = bus.layout.of(a)
+    text(mut c, mut a, K_LIT, l.names, l.name_at, l.name_ch)
+    stops(mut c, mut a, l)
+    text(mut c, mut a, K_ROUTE_LIT, l.routes, l.rt_at, l.rt_ch)
+    let prev: i32 = 0
+    for r in 0..l.routes {
+        let first = a[l.rt_ch + a[l.rt_at + r].to_u64()].to_u32()
+        c.begin(K_CLASS); c.with(prev.to_u32()); c.with(first)
+        c.with(bus.codec.mix(prev.to_u32(), first))
+        prev = c.num(a[l.rt_class + r].to_u32()).to_i32()
+        a[l.rt_class + r] = prev
+    }
+    patterns(mut c, mut a, l)
+    trips(mut c, mut a, l)
+}
+
+/// Sorted strings: each is guessed from its own last characters and from the string before it.
+pub fn text(mut c: bus.codec.Coder, mut a: [i32], kind: u32, count: u64, at: u64, ch: u64) {
+    a[at] = 0
+    let prev_from: u64 = 0
+    let prev_len: u64 = 0
+    for i in 0..count {
+        let from = a[at + i].to_u64()
+        let end = a[at + i + 1].to_u64()
+        let k: u64 = 0
+        let same = true
+        let h1: u32 = 0
+        let h2: u32 = 0
+        let h3: u32 = 0
+        let h4: u32 = 0
+        let word: u32 = 0
+        loop {
+            let guess: u32 = if k < prev_len { a[ch + prev_from + k].to_u32() } else { 0 }
+            let v: u32 = if c.writing && from + k < end { a[ch + from + k].to_u32() } else { 0 }
+            c.begin(kind)
+            c.with(h1)
+            c.with(h1 | h2 << 8)
+            c.with(bus.codec.mix(guess + (if same { 256 } else { 0 }), std.num.min(k, 6).to_u32()))
+            c.with(h1 | h2 << 8 | h3 << 16)
+            c.with(bus.codec.mix(word, h1))
+            c.with(h1 | h2 << 8 | h3 << 16 | h4 << 24)
+            let got = c.sym(v)
+            if got == 0 { break }
+            a[ch + from + k] = got.to_i32()
+            if got != guess { same = false }
+            h4 = h3; h3 = h2; h2 = h1; h1 = got
+            word = if got == 32 { 0 } else { bus.codec.mix(word, got) }
+            k += 1
+        }
+        a[at + i + 1] = (from + k).to_i32()
+        prev_from = from
+        prev_len = k
+    }
+}
+
+fn stops(mut c: bus.codec.Coder, mut a: [i32], l: bus.layout.Layout) {
+    let lat: i32 = 1_297_000
+    let lon: i32 = 7_759_000
+    let base_lat = lat
+    let base_lon = lon
+    let run: u32 = 0
+    let name: i32 = -1
+    for s in 0..l.stops {
+        c.begin(K_NAME); c.with(std.num.min(run, 5))
+        let step = c.num((a[l.st_name + s] - name).to_u32())
+        run = if step == 0 { run + 1 } else { 0 }
+        name += step.to_i32()
+        a[l.st_name + s] = name
+        // Stops of one name are usually the two sides of one road.
+        let near: u32 = if step == 0 { 1 } else { 0 }
+        if near == 0 { lat = base_lat; lon = base_lon }
+        c.begin(K_LAT); c.with(near)
+        let d_lat = c.int((a[l.st_lat + s] - lat) / 5)
+        lat += d_lat * 5
+        c.begin(K_LON); c.with(near); c.with(bus.codec.mix(near, size(d_lat)))
+        lon += c.int((a[l.st_lon + s] - lon) / 5) * 5
+        a[l.st_lat + s] = lat
+        a[l.st_lon + s] = lon
+    }
+}
+
+pub fn size(v: i32) -> u32 {
+    let m = if v < 0 { (0 - v).to_u32() } else { v.to_u32() }
+    let n: u32 = 0
+    while m > 0 { m = m >> 1; n += 1 }
+    n
+}
+
+/// Size class and sign of a step.
+pub fn signed(v: i32) -> u32 { size(v) + (if v < 0 { 32 } else { 0 }) }
+
+fn patterns(mut c: bus.codec.Coder, mut a: [i32], l: bus.layout.Layout) {
+    let near = Near.new(a, l)
+    // Edges leaving each stop, as linked lists in order of first use.
+    let head = Vec.filled<u32>(l.stops, 0)
+    let next = Vec.filled<u32>(l.edges + 1, 0)
+    let last_dt = Vec.filled<i32>(l.edges, 0)
+    let last_off = Vec.filled<i32>(l.edges, 0)
+    let length = Vec.filled<i32>(l.edges, 0)
+    let web = Web.new()
+    // Per stop: the stops with an edge to it.
+    let into: Vec<Vec<u32>> = Vec.with_capacity(l.stops)
+    for _s in 0..l.stops { into.push([]) }
+    for s in 0..l.stops { web.add(a[l.st_lat + s] / l.grid.to_i32(), a[l.st_lon + s] / l.grid.to_i32(), false) }
+    let close: Vec<u64> = []
+    let edges: u64 = 0
+    let q: u64 = 0
+    let route: i32 = 0
+    let dir: i32 = 0
+    let last_end: u32 = 0
+    let last_first: u32 = 0
+    a[l.pa_seq] = 0
+    a[l.ed_at] = 0
+    for p in 0..l.patterns {
+        c.begin(K_ROUTE)
+        let step = c.num((a[l.pa_route + p] - route).to_u32())
+        route += step.to_i32()
+        a[l.pa_route + p] = route
+        c.begin(K_DIR); c.with(step); c.with(dir.to_u32() * 2 + std.num.min(step, 1))
+        dir = c.num(a[l.pa_dir + p].to_u32()).to_i32()
+        a[l.pa_dir + p] = dir
+        let family = route_family(a, l, route.to_u64())
+        // A route back starts near where the last one ended, often at a stop of the same name.
+        let s = a[l.sq_stop + q].to_u64()
+        let by: u32 = 0
+        if c.writing {
+            if a[l.st_name + s] == a[l.st_name + last_end.to_u64()] { by = 1 } else if a[l.st_name + s] == a[l.st_name + last_first.to_u64()] { by = 2 }
+        }
+        c.begin(K_FIRST_BY); c.with(std.num.min(step, 1) * 2 + dir.to_u32()); c.with(bus.codec.mix(family, dir.to_u32()))
+        by = c.num(by)
+        if by == 0 {
+            c.begin(K_FIRST); c.with(family); c.with(last_end)
+            c.with(bus.codec.mix(family, dir.to_u32()))
+            s = c.num(s.to_u32()).to_u64()
+        } else {
+            let near_to = if by == 1 { last_end } else { last_first }
+            c.begin(K_STEP); c.with(by); c.with(near_to)
+            s = (near_to.to_i32() + c.int(s.to_i32() - near_to.to_i32())).to_u64()
+        }
+        last_first = s.to_u32()
+        let p1: u32 = 0
+        let p2: u32 = 0
+        let p3: u32 = 0
+        let off1: i32 = 0
+        loop {
+            a[l.sq_stop + q] = s.to_i32()
+            // 0 ends the pattern, 1 is a new edge, and k + 2 the k-th known edge from here.
+            let pick: u32 = 0
+            if c.writing && a[l.sq_edge + q] >= 0 {
+                let want = a[l.sq_edge + q].to_u32() + 1
+                pick = 1
+                if want.to_u64() <= edges {
+                    let e = head[s]
+                    pick = 2
+                    while e != want { e = next[e.to_u64()]; pick += 1 }
+                }
+            }
+            let here = s.to_u32()
+            c.begin(K_NEXT)
+            c.with(here)
+            c.with(bus.codec.mix(here, p1))
+            c.with(bus.codec.mix(here, family))
+            c.with(bus.codec.mix(bus.codec.mix(here, p1), p2))
+            c.with(bus.codec.mix(bus.codec.mix(bus.codec.mix(here, p1), p2), p3))
+            c.with(bus.codec.mix(bus.codec.mix(here, route.to_u32()), p1))
+            pick = c.num(pick)
+            if pick == 0 {
+                a[l.sq_edge + q] = -1
+                a[l.sq_dt + q] = 0
+                q += 1
+                last_end = here
+                break
+            }
+            let e: u64 = edges
+            if pick == 1 {
+                let to = next_stop(mut c, a, l, near, into, s, a[l.ed_to + e].to_u64())
+                a[l.ed_from + e] = s.to_i32()
+                a[l.ed_to + e] = to.to_i32()
+                length[e] = road(mut c, mut a, l, e, mut web, mut close)
+                let slot = head[s]
+                if slot == 0 { head[s] = e.to_u32() + 1 } else {
+                    while next[slot.to_u64()] != 0 { slot = next[slot.to_u64()] }
+                    next[slot.to_u64()] = e.to_u32() + 1
+                }
+                into[to].push(s.to_u32())
+                edges += 1
+            } else {
+                let slot = head[s]
+                for _i in 2..pick { slot = next[slot.to_u64()] }
+                e = slot.to_u64() - 1
+            }
+            a[l.sq_edge + q] = e.to_i32()
+            if pick == 1 {
+                // BMTC's running times are close to a steady 22 km/h along the road.
+                let guess = length[e] * 1642 / 50_000 * 5
+                c.begin(K_DT_NEW); c.with(size(length[e])); c.with(size(off1))
+                last_dt[e] = guess + c.int((a[l.sq_dt + q] - guess) / 5) * 5
+                off1 = 0
+            } else {
+                c.begin(K_DT); c.with(last_off[e].to_u32()); c.with(off1.to_u32())
+                c.with(bus.codec.mix(e.to_u32(), 1))
+                c.with(bus.codec.mix(bus.codec.mix(e.to_u32(), p1), off1.to_u32()))
+                off1 = c.int((a[l.sq_dt + q] - last_dt[e]) / 5)
+                last_off[e] = off1
+            }
+            a[l.sq_dt + q] = last_dt[e] + off1 * 5
+            p3 = p2; p2 = p1; p1 = here
+            s = a[l.ed_to + e].to_u64()
+            q += 1
+        }
+        a[l.pa_seq + p + 1] = q.to_i32()
+    }
+}
+
+/// Codes the far end of a new edge from `s`. A bus going back passes the same stop names in
+/// reverse, so first look at who comes before the stops named like `s`.
+fn next_stop(mut c: bus.codec.Coder, a: [i32], l: bus.layout.Layout, near: Near, into: Vec<Vec<u32>>, s: u64, to: u64) -> u64 {
+    let likely: Vec<u64> = []
+    let twin = s
+    while twin > 0 && a[l.st_name + twin - 1] == a[l.st_name + s] { twin -= 1 }
+    while twin < l.stops && a[l.st_name + twin] == a[l.st_name + s] {
+        for x in into[twin] {
+            let u = x.to_u64()
+            while u > 0 && a[l.st_name + u - 1] == a[l.st_name + x.to_u64()] { u -= 1 }
+            while u < l.stops && a[l.st_name + u] == a[l.st_name + x.to_u64()] {
+                if likely.len() < 12 && u != x.to_u64() && !likely.contains(u) { likely.push(u) }
+                u += 1
+            }
+        }
+        twin += 1
+    }
+    let which: u32 = 0
+    for i in 0..likely.len() { if c.writing && likely[i] == to { which = i.to_u32() + 1; break } }
+    let many = std.num.min(likely.len(), 6).to_u32()
+    if many > 0 {
+        c.begin(K_TURN); c.with(many)
+        which = c.num(which)
+        if which > 0 { return likely[which.to_u64() - 1] }
+    }
+    near.code(mut c, a, l, s, to, many)
+}
+
+/// The number a route shares with its variants: "201-G BSK-HAL" and "201-G" are one family.
+fn route_family(a: [i32], l: bus.layout.Layout, r: u64) -> u32 {
+    let h: u32 = 0
+    for i in a[l.rt_at + r].to_u64()..a[l.rt_at + r + 1].to_u64() {
+        let ch = a[l.rt_ch + i].to_u32()
+        if ch == 32 && i > a[l.rt_at + r].to_u64() + 1 { break }
+        h = bus.codec.mix(h, ch)
+    }
+    h
+}
+
+/// The road bends seen so far, as a web: nodes are bends and stops, links are the steps edges
+/// have taken between them. Most edges retrace steps of earlier ones, in one direction or the
+/// other, so naming a link is much cheaper than giving a position.
+struct Web {
+    lat: Vec<i32>, lon: Vec<i32>
+    /// Links as lists: per node the newest link; per link its far node and the next older link.
+    head: Vec<u32>, far: Vec<u32>, older: Vec<u32>
+    /// Bends by square of the map, as lists through `mate`.
+    square: Vec<u32>, mate: Vec<u32>
+}
+
+priv const SQUARES: u64 = 65_536
+priv const NEARBY: i32 = 30
+
+fn Web.new() -> Web {
+    Web { lat: [], lon: [], head: [], far: [0], older: [0], square: Vec.filled<u32>(SQUARES, 0), mate: [] }
+}
+
+/// The list for the square `y`, `x`. Squares far apart may share one.
+fn square_of(y: i32, x: i32) -> u64 { ((y * 251 + x).to_u64()) % SQUARES }
+
+fn Web.add(mut w: Web, lat: i32, lon: i32, is_bend: bool) -> u32 {
+    let id = w.lat.len().to_u32()
+    w.lat.push(lat)
+    w.lon.push(lon)
+    w.head.push(0)
+    if is_bend {
+        let s = square_of(lat / NEARBY, lon / NEARBY)
+        w.mate.push(w.square[s])
+        w.square[s] = id + 1
+    } else { w.mate.push(0) }
+    id
+}
+
+fn Web.link(mut w: Web, a: u32, b: u32) {
+    for pair in [(a, b), (b, a)] {
+        let l = w.head[pair.0.to_u64()]
+        let known = false
+        while l != 0 { if w.far[l.to_u64()] == pair.1 { known = true; break }; l = w.older[l.to_u64()] }
+        if known { continue }
+        w.far.push(pair.1)
+        w.older.push(w.head[pair.0.to_u64()])
+        w.head[pair.0.to_u64()] = w.far.len().to_u32() - 1
+    }
+}
+
+/// Bends near a place, nearest first, as distance and node packed into one number.
+fn Web.near(w: Web, lat: i32, lon: i32, mut out: Vec<u64>) {
+    out.clear()
+    for j in 0..3 { for i in 0..3 {
+        let n = w.square[square_of(lat / NEARBY + j.to_i32() - 1, lon / NEARBY + i.to_i32() - 1)]
+        while n != 0 {
+            let k = n.to_u64() - 1
+            let y = w.lat[k] - lat
+            let x = w.lon[k] - lon
+            let within = y <= NEARBY && y >= 0 - NEARBY && x <= NEARBY && x >= 0 - NEARBY
+            if within { out.push(((y * y + x * x).to_u64() << 32) | k) }
+            n = w.mate[k]
+        }
+    } }
+    bus.order.sort(mut out)
+}
+
+/// Codes the bends of edge `e` and returns its length in metres.
+fn road(mut c: bus.codec.Coder, mut a: [i32], l: bus.layout.Layout, e: u64, mut w: Web, mut close: Vec<u64>) -> i32 {
+    let g = l.grid.to_i32()
+    let from = a[l.ed_from + e].to_u64()
+    let to = a[l.ed_to + e].to_u64()
+    let end_lat = a[l.st_lat + to] / g
+    let end_lon = a[l.st_lon + to] / g
+    let lat = a[l.st_lat + from] / g
+    let lon = a[l.st_lon + from] / g
+    let at = a[l.ed_at + e].to_u64()
+    let span = size(end_lat - lat) + size(end_lon - lon) * 32
+    let left: u32 = 0
+    if c.writing { left = (a[l.ed_at + e + 1].to_u64() - at).to_u32() }
+    c.begin(K_BENDS); c.with(span)
+    let count = c.num(left).to_u64()
+    let metres: f64 = 0.0
+    // Stops come first in the web, so a stop's node is its own number.
+    let here = from.to_u32()
+    let back: u32 = 0xffff
+    let back2: u32 = 0xffff
+    let last: u32 = 9
+    for i in 0..count {
+        let want_lat = a[l.pt_lat + at + i]
+        let want_lon = a[l.pt_lon + at + i]
+        // 0 is a new bend, 1 one that is near but not linked, and k + 2 the k-th link.
+        let pick: u32 = 0
+        let rank: u32 = 0
+        if c.writing {
+            let k: u32 = 2
+            let s = w.head[here.to_u64()]
+            while s != 0 {
+                let f = w.far[s.to_u64()].to_u64()
+                if f >= l.stops && w.lat[f] == want_lat && w.lon[f] == want_lon { pick = k; break }
+                k += 1
+                s = w.older[s.to_u64()]
+            }
+            if pick == 0 {
+                w.near(lat, lon, mut close)
+                for x in close {
+                    let f = x & 0xffff_ffff
+                    if w.lat[f] == want_lat && w.lon[f] == want_lon { pick = 1; break }
+                    rank += 1
+                }
+            }
+        }
+        c.begin(K_KNOWN)
+        c.with(last)
+        c.with(bus.codec.mix(here, 1))
+        c.with(bus.codec.mix(std.num.min((count - i).to_u32(), 4), last))
+        c.with(bus.codec.mix(here, back))
+        c.with(bus.codec.mix(bus.codec.mix(here, back), back2))
+        c.with(bus.codec.mix(here, to.to_u32()))
+        pick = c.num(pick)
+        let node: u32 = 0
+        if pick >= 2 {
+            let s = w.head[here.to_u64()]
+            for _k in 2..pick { s = w.older[s.to_u64()] }
+            node = w.far[s.to_u64()]
+        } else if pick == 1 {
+            c.begin(K_BEND_RANK); c.with(std.num.min(i, 2).to_u32())
+            rank = c.num(rank)
+            if !c.writing { w.near(lat, lon, mut close) }
+            node = (close[rank.to_u64()] & 0xffff_ffff).to_u32()
+        } else {
+            let to_lat = end_lat - lat
+            let to_lon = end_lon - lon
+            let rest = std.num.min(count - i, 7).to_u32()
+            let aim = bus.codec.mix(signed(to_lat), signed(to_lon))
+            c.begin(K_ALONG); c.with(signed(to_lat)); c.with(bus.codec.mix(aim, rest))
+            let d = c.int(want_lat - lat)
+            c.begin(K_ACROSS); c.with(signed(to_lon)); c.with(bus.codec.mix(aim, signed(d)))
+            node = w.add(lat + d, lon + c.int(want_lon - lon), true)
+        }
+        w.link(here, node)
+        let n_lat = w.lat[node.to_u64()]
+        let n_lon = w.lon[node.to_u64()]
+        last = std.num.min(pick, 2)
+        metres += span_metres(n_lat - lat, n_lon - lon, g)
+        back2 = back
+        back = here
+        here = node
+        lat = n_lat
+        lon = n_lon
+        a[l.pt_lat + at + i] = lat
+        a[l.pt_lon + at + i] = lon
+    }
+    a[l.ed_at + e + 1] = (at + count).to_i32()
+    metres += span_metres(end_lat - lat, end_lon - lon, g)
+    metres.to_i32()
+}
+
+/// Length of a step of the grid, for latitudes near 13 N.
+fn span_metres(d_lat: i32, d_lon: i32, g: i32) -> f64 {
+    let y = (d_lat * g).to_f64() * 1.106
+    let x = (d_lon * g).to_f64() * 1.084
+    std.f64.sqrt(x * x + y * y)
+}
+
+/// Stops ordered by latitude, to find the k-th nearest stop to another.
+struct Near { order: Vec<u32>, lats: Vec<i32> }
+
+fn Near.new(a: [i32], l: bus.layout.Layout) -> Near {
+    let keys: Vec<u64> = Vec.with_capacity(l.stops)
+    for s in 0..l.stops { keys.push(a[l.st_lat + s].to_u64() << 32 | s) }
+    bus.order.sort(mut keys)
+    Near { order: [(k & 0xffff_ffff).to_u32() for k in keys], lats: [(k >> 32).to_i32() for k in keys] }
+}
+
+/// Distance then stop number, packed so that plain comparison orders them.
+fn reach(a: [i32], l: bus.layout.Layout, s: u64, t: u64) -> u64 {
+    let y = (a[l.st_lat + s] - a[l.st_lat + t]).to_i64()
+    let x = (a[l.st_lon + s] - a[l.st_lon + t]).to_i64()
+    ((x * x + y * y).to_u64() << 14) | t
+}
+
+fn Near.within(n: Near, a: [i32], l: bus.layout.Layout, s: u64, r: i32) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let lat = a[l.st_lat + s]
+    let lo: u64 = 0
+    let hi: u64 = n.lats.len()
+    while lo < hi {
+        let m = (lo + hi) / 2
+        if n.lats[m] < lat - r { lo = m + 1 } else { hi = m }
+    }
+    let limit = ((r.to_u64() * r.to_u64()) + 1) << 14
+    while lo < n.lats.len() && n.lats[lo] <= lat + r {
+        let t = n.order[lo].to_u64()
+        let d = reach(a, l, s, t)
+        if d < limit { out.push(d) }
+        lo += 1
+    }
+    bus.order.sort(mut out)
+    out
+}
+
+/// Codes stop `to` as its rank among the stops nearest to `s`.
+fn Near.code(n: Near, mut c: bus.codec.Coder, a: [i32], l: bus.layout.Layout, s: u64, to: u64, many: u32) -> u64 {
+    let rank: u32 = 0
+    if c.writing {
+        let d = reach(a, l, s, to)
+        let r: i32 = 1
+        while ((r.to_u64() * r.to_u64()) << 14) < d { r += r / 8 + 1 }
+        for x in n.within(a, l, s, r) { if x < d { rank += 1 } }
+    }
+    c.begin(K_RANK); c.with(many)
+    rank = c.num(rank)
+    let r: i32 = 400
+    loop {
+        let v = n.within(a, l, s, r)
+        if v.len() > rank.to_u64() { return v[rank.to_u64()] & 16383 }
+        r = r * 2
+    }
+}
+
+/// Most trips start on a multiple of five minutes, so code the fives and the rest apart.
+fn five(mut c: bus.codec.Coder, v: u32, hint: u32) -> u32 {
+    let q = c.num(v / 5)
+    c.begin(K_REST); c.with(hint); c.with(bus.codec.mix(hint, std.num.min(q, 12)))
+    q * 5 + c.num(v % 5)
+}
+
+fn trips(mut c: bus.codec.Coder, mut a: [i32], l: bus.layout.Layout) {
+    let t: u64 = 0
+    let count: u32 = 0
+    a[l.pa_trip] = 0
+    for p in 0..l.patterns {
+        let route = a[l.pa_route + p].to_u32()
+        c.begin(K_TRIPS); c.with(count); c.with(route)
+        count = c.num((a[l.pa_trip + p + 1] - t.to_i32()).to_u32())
+        a[l.pa_trip + p + 1] = t.to_i32() + count.to_i32()
+        let mask: u32 = 0
+        let at: i32 = 0
+        let g1: u32 = 999
+        let g2: u32 = 999
+        for i in 0..count {
+            c.begin(K_MASK); c.with(mask); c.with(bus.codec.mix(route, mask))
+            let m = c.num(a[l.tr_mask + t].to_u32())
+            if m != mask { at = 0; g1 = 999; g2 = 999 }
+            mask = m
+            a[l.tr_mask + t] = m.to_i32()
+            if g1 == 999 && g2 == 999 {
+                c.begin(K_START); c.with(std.num.min(count, 20)); c.with(route)
+                at = five(mut c, a[l.tr_start + t].to_u32(), 0).to_i32()
+                g2 = 998
+            } else {
+                c.begin(K_GAP); c.with(g1); c.with(bus.codec.mix(g1, g2)); c.with(bus.codec.mix(size(count.to_i32()), (at / 60).to_u32()))
+                c.with(bus.codec.mix(p.to_u32(), 3))
+                let gap = five(mut c, (a[l.tr_start + t] - at).to_u32(), g1 % 5 + 1)
+                at += gap.to_i32()
+                g2 = g1
+                g1 = gap
+            }
+            a[l.tr_start + t] = at
+            t += 1
+        }
+    }
+}

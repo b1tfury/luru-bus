@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>Bengaluru bus times, offline</title>
+<meta name="description" content="BMTC bus timetable and map for Bengaluru that works without a connection.">
+<meta name="theme-color" content="#0a3d62">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="map" role="img" aria-label="Map of Bengaluru with bus stops. Every stop can also be found with the search boxes."></canvas>
+<div id="tools">
+  <button id="locate" type="button" aria-label="Start from the stop nearest to me"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
+  <button id="in" type="button" aria-label="Zoom in"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+  <button id="less" type="button" aria-label="Zoom out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+</div>
+<main id="sheet">
+  <form id="ask" autocomplete="off">
+    <button id="grip" type="button" aria-expanded="true" aria-label="Show more of the map"></button>
+    <div class="ends">
+      <label for="from">From</label><input id="from" type="search" placeholder="Stop name or ID" role="combobox" aria-expanded="false" aria-controls="hits" aria-autocomplete="list" enterkeyhint="next">
+      <label for="to">To</label><input id="to" type="search" placeholder="Stop name or ID" role="combobox" aria-expanded="false" aria-controls="hits" aria-autocomplete="list" enterkeyhint="search">
+      <button id="swap" type="button" aria-label="Swap from and to"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4v15M4 15l4 4 4-4M16 20V5M12 9l4-4 4 4"/></svg></button>
+    </div>
+    <div class="when">
+      <button id="now" type="button" aria-pressed="true">Now</button>
+      <select id="day" aria-label="Day"></select>
+      <input id="time" type="time" aria-label="Time" required>
+    </div>
+  </form>
+  <ul id="hits" role="listbox" aria-label="Matching stops" hidden></ul>
+  <section id="out" aria-live="polite"><p class="note" id="loading">Unpacking the timetable. This happens once.</p></section>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>

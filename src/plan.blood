@@ -1,0 +1,358 @@
+/// Journeys from one place to another by the timetable.
+///
+/// Times are seconds after midnight of the day asked about. A service day runs past midnight,
+/// so every search also looks at trips of the day before (-86400) and the day after (+86400).
+namespace bus.plan
+
+const DAY: i32 = 86_400
+const NEVER: i32 = 1_000_000_000
+/// Least time to change from one bus to another.
+const CHANGE: i32 = 120
+const ROUNDS: u64 = 3
+/// Words per journey written to JS: legs, leave, arrive, walk to the first bus, walk from the last;
+/// then per leg: pattern, trip, first and last `sq` entry, departure, arrival.
+pub const LEG: u64 = 6
+pub const JOURNEY: u64 = 24
+
+@derive(Copy)
+pub struct Leg { pattern: u64, trip: u64, on: u64, off: u64, dep: i32, arr: i32 }
+
+pub struct Journey { legs: Vec<Leg>, walk_in: i32, walk_out: i32 }
+
+fn Journey.leave(j: Journey) -> i32 { j.legs[0].dep - j.walk_in }
+fn Journey.reach(j: Journey) -> i32 { j.legs[j.legs.len() - 1].arr + j.walk_out }
+
+@derive(Copy)
+struct Ride { trip: u64, start: i32 }
+
+/// The timetable, its look-up tables and the day asked about (0 is Monday).
+pub struct Query { a: view [i32], ix: view [i32], l: bus.layout.Layout, t: bus.index.Tables, day: u32 }
+
+fn runs(mask: i32, day: u32) -> bool { ((mask.to_u32() >> (day % 7)) & 1) == 1 }
+
+/// The first trip of pattern `p` that starts at or after `from`, in seconds.
+fn Query.next_trip(q: Query, p: u64, from: i32) -> Option<Ride> {
+    let best = NEVER
+    let trip: u64 = 0
+    for r in q.a[q.l.pa_trip + p].to_u64()..q.a[q.l.pa_trip + p + 1].to_u64() {
+        let mask = q.a[q.l.tr_mask + r]
+        let start = q.a[q.l.tr_start + r] * 60
+        for k in 0..3u32 {
+            let at = start + (k.to_i32() - 1) * DAY
+            if at >= from && at < best && runs(mask, q.day + 6 + k) { best = at; trip = r }
+        }
+    }
+    if best == NEVER { .None } else { .Some(Ride { trip: trip, start: best }) }
+}
+
+/// The last trip of pattern `p` that starts at or before `by`.
+fn Query.last_trip(q: Query, p: u64, by: i32) -> Option<Ride> {
+    let best = 0 - NEVER
+    let trip: u64 = 0
+    for r in q.a[q.l.pa_trip + p].to_u64()..q.a[q.l.pa_trip + p + 1].to_u64() {
+        let mask = q.a[q.l.tr_mask + r]
+        let start = q.a[q.l.tr_start + r] * 60
+        for k in 0..3u32 {
+            let at = start + (k.to_i32() - 1) * DAY
+            if at <= by && at > best && runs(mask, q.day + 6 + k) { best = at; trip = r }
+        }
+    }
+    if best == 0 - NEVER { .None } else { .Some(Ride { trip: trip, start: best }) }
+}
+
+/// Seconds on foot from the place `home` to each stop: 0 at its own stops, -1 out of reach.
+pub fn Query.reachable(q: Query, home: u64) -> Vec<i32> {
+    let out = Vec.filled<i32>(q.l.stops, -1)
+    let name = q.a[q.l.st_name + home]
+    let s = home
+    while s < q.l.stops && q.a[q.l.st_name + s] == name {
+        if q.ix[q.t.place + s] == home.to_i32() { out[s] = 0 }
+        s += 1
+    }
+    let end = s
+    for m in home..end {
+        if out[m] != 0 { continue }
+        for w in q.ix[q.t.walk_at + m].to_u64()..q.ix[q.t.walk_at + m + 1].to_u64() {
+            let t = q.ix[q.t.walk_to + w].to_u64()
+            let sec = q.ix[q.t.walk_s + w]
+            if out[t] < 0 || out[t] > sec { out[t] = sec }
+        }
+    }
+    out
+}
+
+/// Buses that go straight from one place to the other, in order of departure.
+pub fn Query.direct(q: Query, from: Vec<i32>, to: Vec<i32>, at: i32, limit: u64) -> Vec<Journey> {
+    let out: Vec<Journey> = []
+    for p in 0..q.l.patterns {
+        let lo = q.a[q.l.pa_seq + p].to_u64()
+        let hi = q.a[q.l.pa_seq + p + 1].to_u64()
+        // Board where the walk is shortest (the last such stop) and get off likewise.
+        let on: Option<u64> = .None
+        let off: u64 = 0
+        let cost = NEVER
+        let best_on: u64 = 0
+        let best_off: u64 = 0
+        for i in lo..hi {
+            let s = q.a[q.l.sq_stop + i].to_u64()
+            if on is .Some(b) && to[s] >= 0 {
+                let c = q.ix[q.t.cum + i] - q.ix[q.t.cum + b] + 2 * (to[s] + from[q.a[q.l.sq_stop + b].to_u64()])
+                if c < cost { cost = c; best_on = b; best_off = i }
+            }
+            if from[s] >= 0 {
+                let closer = match on {
+                    .Some(b) => {
+                        let w = from[q.a[q.l.sq_stop + b].to_u64()]
+                        from[s] <= w || (from[s] - w) * 2 < q.ix[q.t.cum + i] - q.ix[q.t.cum + b]
+                    }
+                    .None => true
+                }
+                if closer { on = .Some(i) }
+            }
+        }
+        if cost == NEVER || best_on == best_off { continue }
+        let walk_in = from[q.a[q.l.sq_stop + best_on].to_u64()]
+        let walk_out = to[q.a[q.l.sq_stop + best_off].to_u64()]
+        let lead = q.ix[q.t.cum + best_on]
+        let ride = q.ix[q.t.cum + best_off] - lead
+        for r in q.a[q.l.pa_trip + p].to_u64()..q.a[q.l.pa_trip + p + 1].to_u64() {
+            let mask = q.a[q.l.tr_mask + r]
+            let start = q.a[q.l.tr_start + r] * 60 + lead
+            for k in 0..3u32 {
+                let dep = start + (k.to_i32() - 1) * DAY
+                if dep < at + walk_in || dep >= at + DAY || !runs(mask, q.day + 6 + k) { continue }
+                let leg = Leg { pattern: p, trip: r, on: best_on, off: best_off, dep: dep, arr: dep + ride }
+                out.push(Journey { legs: [leg], walk_in: walk_in, walk_out: walk_out })
+            }
+        }
+    }
+    // By departure, then arrival.
+    let keys: Vec<u64> = []
+    for i in 0..out.len() { keys.push(out[i].legs[0].dep.to_u64() << 40 | out[i].reach().to_u64() << 20 | i) }
+    bus.order.sort(mut keys)
+    let kept: Vec<Journey> = []
+    for i in 0..out.len() {
+        if kept.len() == limit { break }
+        if !pointless(out, keys, i) { kept.push(out[keys[i] & 0xf_ffff].clone()) }
+    }
+    kept
+}
+
+/// Is there a bus that leaves no earlier than bus `i` and still arrives ten minutes sooner?
+fn pointless(all: Vec<Journey>, keys: Vec<u64>, i: u64) -> bool {
+    let me = all[keys[i] & 0xf_ffff]
+    for k in i + 1..all.len() {
+        let other = all[keys[k] & 0xf_ffff]
+        if other.legs[0].dep > me.reach() { return false }
+        if other.leave() >= me.leave() && other.reach() + 600 <= me.reach() { return true }
+    }
+    false
+}
+
+/// What is known about a stop after so many buses: how it was reached.
+@derive(Copy)
+struct Label { at: i32, trip: u64, start: i32, on: u64, off: u64, walked: i32, ride_at: i32 }
+
+const BLANK: Label = Label { at: NEVER, trip: 0, start: 0, on: 0, off: 0, walked: -1, ride_at: NEVER }
+
+/// Earliest arrivals with up to `ROUNDS` buses (the RAPTOR method), one journey for each number
+/// of buses that gets there sooner than fewer would.
+pub fn Query.connect(q: Query, from: Vec<i32>, to: Vec<i32>, at: i32) -> Vec<Journey> {
+    let n = q.l.stops
+    let labels = Vec.filled<Label>(n * (ROUNDS + 1), BLANK)
+    let best = Vec.filled<i32>(n, NEVER)
+    let marked: Vec<u64> = []
+    for s in 0..n {
+        if from[s] >= 0 { labels[s].at = at + from[s]; best[s] = at + from[s]; marked.push(s) }
+    }
+    let goal = NEVER
+    let out: Vec<Journey> = []
+    let first = Vec.filled<u32>(q.l.patterns, 0xffff_ffff)
+    for round in 1..ROUNDS + 1 {
+        let now = round * n
+        let was = now - n
+        let queue: Vec<u64> = []
+        for s in marked {
+            for c in q.ix[q.t.call_at + s].to_u64()..q.ix[q.t.call_at + s + 1].to_u64() {
+                let i = q.ix[q.t.call + c].to_u32()
+                let p = q.ix[q.t.pat + i.to_u64()].to_u64()
+                if first[p] == 0xffff_ffff { queue.push(p) }
+                if i < first[p] { first[p] = i }
+            }
+        }
+        marked.clear()
+        let ridden: Vec<u64> = []
+        let wait: i32 = if round == 1 { 0 } else { CHANGE }
+        for p in queue {
+            let ride: Option<Ride> = .None
+            let on: u64 = 0
+            for i in first[p].to_u64()..q.a[q.l.pa_seq + p + 1].to_u64() {
+                let s = q.a[q.l.sq_stop + i].to_u64()
+                let cum = q.ix[q.t.cum + i]
+                if ride is .Some(r) {
+                    let t = r.start + cum
+                    if t < best[s] && t < goal {
+                        best[s] = t
+                        if labels[now + s].at == NEVER { ridden.push(s) }
+                        labels[now + s] = Label { at: t, trip: r.trip, start: r.start, on: on, off: i, walked: -1, ride_at: t }
+                    }
+                }
+                let ready = labels[was + s].at
+                if ready < NEVER {
+                    let need = ready + wait - cum
+                    let sooner = match ride { .Some(r) => need < r.start, .None => true }
+                    if sooner && q.next_trip(p, need) is .Some(r) {
+                        let take = match ride { .Some(old) => r.start < old.start, .None => true }
+                        if take { ride = .Some(r); on = i }
+                    }
+                }
+            }
+            first[p] = 0xffff_ffff
+        }
+        // Walk on from every stop a bus reached this round.
+        for s in ridden { marked.push(s) }
+        for s in ridden {
+            let t0 = labels[now + s].ride_at
+            for w in q.ix[q.t.walk_at + s].to_u64()..q.ix[q.t.walk_at + s + 1].to_u64() {
+                let x = q.ix[q.t.walk_to + w].to_u64()
+                let t = t0 + q.ix[q.t.walk_s + w]
+                if t < best[x] {
+                    best[x] = t
+                    if labels[now + x].at == NEVER { marked.push(x) }
+                    labels[now + x].at = t
+                    labels[now + x].walked = s.to_i32()
+                }
+            }
+        }
+        // Did this many buses get there sooner?
+        let end: Option<u64> = .None
+        for s in ridden {
+            if to[s] >= 0 && labels[now + s].ride_at + to[s] < goal { goal = labels[now + s].ride_at + to[s]; end = .Some(s) }
+        }
+        if end is .Some(s) { out.push(q.trace(labels, from, to, s, round)) }
+    }
+    out
+}
+
+/// Reads a journey back from the labels, then starts each leg as late as it still connects.
+fn Query.trace(q: Query, labels: Vec<Label>, from: Vec<i32>, to: Vec<i32>, end: u64, rounds: u64) -> Journey {
+    let n = q.l.stops
+    let legs: Vec<Leg> = []
+    let s = end
+    let walks: Vec<i32> = []
+    let r = rounds
+    while r > 0 {
+        let b = labels[r * n + s]
+        let p = q.ix[q.t.pat + b.on].to_u64()
+        legs.push(Leg {
+            pattern: p, trip: b.trip, on: b.on, off: b.off
+            dep: b.start + q.ix[q.t.cum + b.on], arr: b.start + q.ix[q.t.cum + b.off]
+        })
+        s = q.a[q.l.sq_stop + b.on].to_u64()
+        r -= 1
+        let before = labels[r * n + s]
+        if r > 0 && before.walked >= 0 {
+            walks.push(before.at - labels[r * n + before.walked.to_u64()].ride_at)
+            s = before.walked.to_u64()
+        } else { walks.push(0) }
+    }
+    // `legs` runs from the last bus to the first.
+    for i in 1..legs.len() {
+        let leg = legs[i]
+        let by = legs[i - 1].dep - CHANGE - walks[i - 1]
+        if q.last_trip(leg.pattern, by - q.ix[q.t.cum + leg.off]) is .Some(late) {
+            let dep = late.start + q.ix[q.t.cum + leg.on]
+            if dep > leg.dep {
+                legs[i] = Leg { pattern: leg.pattern, trip: late.trip, on: leg.on, off: leg.off, dep: dep, arr: late.start + q.ix[q.t.cum + leg.off] }
+            }
+        }
+    }
+    legs.reverse()
+    let walk_in = from[q.a[q.l.sq_stop + legs[0].on].to_u64()]
+    Journey { legs: move legs, walk_in: walk_in, walk_out: to[end] }
+}
+
+/// The answer to "from here to there at this time": direct buses, then journeys with changes
+/// where they arrive clearly sooner than any direct bus. Returns how many were written to `out`.
+pub fn search(a: [i32], ix: [i32], from: u64, to: u64, day: u32, at: i32, mut out: [i32]) -> u32 {
+    let l = bus.layout.of(a)
+    let q = Query { a: a, ix: ix, l: l, t: bus.index.of(l, ix), day: day }
+    let f = q.reachable(from)
+    let g = q.reachable(to)
+    let room = out.len() / JOURNEY
+    let found: u64 = 0
+    let direct = q.direct(f, g, at, 20)
+    let soonest = NEVER
+    for j in direct {
+        soonest = std.num.min(soonest, j.reach())
+        if found < room { put(j, mut out, found); found += 1 }
+    }
+    let when = at
+    for _try in 0..4 {
+        let options = q.connect(f, g, when)
+        let next = NEVER
+        for j in options {
+            next = std.num.min(next, j.leave() + 60)
+            if j.legs.len() > 1 && j.reach() + 300 < soonest && found < room {
+                put(j, mut out, found)
+                found += 1
+            }
+        }
+        if next >= NEVER || next <= when { break }
+        when = next
+    }
+    found.to_u32()
+}
+
+fn put(j: Journey, mut out: [i32], k: u64) {
+    let o = k * JOURNEY
+    out[o] = j.legs.len().to_i32()
+    out[o + 1] = j.leave()
+    out[o + 2] = j.reach()
+    out[o + 3] = j.walk_in
+    out[o + 4] = j.walk_out
+    for i in 0..j.legs.len() {
+        let leg = j.legs[i]
+        let w = o + 5 + i * LEG
+        out[w] = leg.pattern.to_i32()
+        out[w + 1] = leg.trip.to_i32()
+        out[w + 2] = leg.on.to_i32()
+        out[w + 3] = leg.off.to_i32()
+        out[w + 4] = leg.dep
+        out[w + 5] = leg.arr
+    }
+}
+
+/// The next buses from a place: pattern, trip, `sq` entry and departure for each.
+pub fn board(a: [i32], ix: [i32], home: u64, day: u32, at: i32, mut out: [i32]) -> u32 {
+    let l = bus.layout.of(a)
+    let q = Query { a: a, ix: ix, l: l, t: bus.index.of(l, ix), day: day }
+    let near = q.reachable(home)
+    let rows: Vec<(i32, u64, u64, u64)> = []
+    for s in 0..l.stops {
+        if near[s] != 0 { continue }
+        for c in ix[q.t.call_at + s].to_u64()..ix[q.t.call_at + s + 1].to_u64() {
+            let i = ix[q.t.call + c].to_u64()
+            if a[l.sq_edge + i] < 0 { continue }
+            let p = ix[q.t.pat + i].to_u64()
+            for r in a[l.pa_trip + p].to_u64()..a[l.pa_trip + p + 1].to_u64() {
+                for k in 0..3u32 {
+                    let dep = a[l.tr_start + r] * 60 + ix[q.t.cum + i] + (k.to_i32() - 1) * DAY
+                    if dep >= at && dep < at + DAY && runs(a[l.tr_mask + r], day + 6 + k) { rows.push((dep, p, r, i)) }
+                }
+            }
+        }
+    }
+    let keys: Vec<u64> = []
+    for i in 0..rows.len() { keys.push(rows[i].0.to_u64() << 40 | rows[i].2 << 20 | i) }
+    bus.order.sort(mut keys)
+    let count = std.num.min(rows.len(), out.len() / 4)
+    for i in 0..count {
+        let row = rows[keys[i] & 0xf_ffff]
+        out[i * 4] = row.1.to_i32()
+        out[i * 4 + 1] = row.2.to_i32()
+        out[i * 4 + 2] = row.3.to_i32()
+        out[i * 4 + 3] = row.0
+    }
+    count.to_u32()
+}

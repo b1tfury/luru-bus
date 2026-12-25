@@ -1,0 +1,85 @@
+name: Refresh and publish
+
+on:
+  schedule:
+    - cron: "30 21 * * 0" # Mondays, 3 AM in Bengaluru
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write # to record which feed is live
+  pages: write
+  id-token: write
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Fetch the timetable
+        id: feed
+        run: |
+          curl -fsSL --retry 4 -o "$RUNNER_TEMP/bmtc.zip" https://github.com/Vonter/bmtc-gtfs/raw/main/gtfs/bmtc.zip
+          mkdir "$RUNNER_TEMP/gtfs"
+          unzip -q "$RUNNER_TEMP/bmtc.zip" -d "$RUNNER_TEMP/gtfs"
+          new=$(python3 -c 'import csv, sys; print(int(next(csv.DictReader(open(sys.argv[1], encoding="utf-8-sig")))["feed_version"]))' "$RUNNER_TEMP/gtfs/feed_info.txt")
+          old=$(cat data/feed.txt)
+          echo "live: $old, newest: $new"
+          echo "new=$new" >> "$GITHUB_OUTPUT"
+          if [ "$new" != "$old" ] || [ "$GITHUB_EVENT_NAME" != schedule ]; then echo "go=true" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Install the tools
+        if: steps.feed.outputs.go
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsSL --retry 4 -o "$RUNNER_TEMP/install.sh" https://raw.githubusercontent.com/anomalyco/blood/v0.0.22/tools/install/install.sh
+          sh "$RUNNER_TEMP/install.sh" --version 0.0.22
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          command -v wasm-ld || { sudo apt-get update -q; sudo apt-get install -qy clang-18 lld-18; echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH"; }
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q numpy==2.5.5 pandas==3.1.2
+          npm install --silent --prefix "$RUNNER_TEMP/npm" esbuild@0.28.2
+
+      - name: Build
+        if: steps.feed.outputs.go
+        env:
+          PYTHON: ${{ runner.temp }}/venv/bin/python
+          ESBUILD: ${{ runner.temp }}/npm/node_modules/.bin/esbuild
+        run: ./build.sh "$RUNNER_TEMP/gtfs"
+
+      - name: Check against the feed
+        if: steps.feed.outputs.go
+        run: |
+          blood test
+          "$RUNNER_TEMP/venv/bin/python" test/verify.py "$RUNNER_TEMP/gtfs" out/bus.wasm
+
+      - uses: actions/configure-pages@v6
+        if: steps.feed.outputs.go
+      - uses: actions/upload-pages-artifact@v5
+        if: steps.feed.outputs.go
+        with:
+          path: dist
+      - uses: actions/deploy-pages@v5
+        if: steps.feed.outputs.go
+        id: deploy
+
+      - name: Record the live timetable
+        if: steps.feed.outputs.go
+        run: |
+          [ "$(cat data/feed.txt)" = "${{ steps.feed.outputs.new }}" ] && exit 0
+          echo "${{ steps.feed.outputs.new }}" > data/feed.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -qam "Timetable of ${{ steps.feed.outputs.new }}"
+          git push

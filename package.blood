@@ -1,0 +1,9 @@
+/// Offline BMTC bus planner: packed timetable, stop search, A-to-B search and map geometry.
+Package {
+    name: "bus"
+    version: "0.1.0"
+    toolchain: "0.0.22"
+    entry: "bus.wasm.root"
+    caps: [.Fs, .Env, .Stdio]
+    ffi: Ffi { symbols: ["bus_*"] }
+}

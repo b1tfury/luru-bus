@@ -1,0 +1,58 @@
+/// The arena: one flat `[i32]` that holds the whole timetable. `pipeline/build_arena.py` writes
+/// the same layout, so change both together (and `VERSION`).
+///
+/// Words 0..32 are the header. The columns follow in the order of the fields of `Layout`.
+namespace bus.layout
+
+pub const MAGIC: i32 = 0x424C5242
+pub const VERSION: i32 = 2
+pub const HEADER: u64 = 32
+
+@derive(Copy)
+pub struct Layout {
+    names: u64, name_chars: u64, stops: u64, routes: u64, route_chars: u64
+    patterns: u64, seq: u64, trips: u64, edges: u64, points: u64, grid: i64
+    /// names + 1 offsets into `name_ch`, then the ASCII text, one character a word.
+    name_at: u64, name_ch: u64
+    /// Per stop: name, latitude and longitude in 1e-5 degrees.
+    st_name: u64, st_lat: u64, st_lon: u64
+    /// Per route: its public number as text, and a bit per service class.
+    rt_at: u64, rt_ch: u64, rt_class: u64
+    /// Per pattern (a route's stop list with its running times): route, direction, first
+    /// entry in the `sq` columns, first entry in the `tr` columns (both with an end marker).
+    pa_route: u64, pa_dir: u64, pa_seq: u64, pa_trip: u64
+    /// Per stop of a pattern: the stop, the edge to the next stop (-1 at the end), seconds to it.
+    sq_stop: u64, sq_edge: u64, sq_dt: u64
+    /// Per trip: weekday bits (Monday is bit 0) and start, in minutes after midnight.
+    tr_mask: u64, tr_start: u64
+    /// Per edge: from, to, and the road's bends between them on the `grid`.
+    ed_from: u64, ed_to: u64, ed_at: u64, pt_lat: u64, pt_lon: u64
+    end: u64
+}
+
+pub fn of(a: [i32]) -> Layout {
+    let n = [0u64; 14]
+    for i in 3..14 { n[i] = a[i].to_u64() }
+    let at = HEADER
+    let l = Layout {
+        names: n[3], name_chars: n[4], stops: n[5], routes: n[6], route_chars: n[7]
+        patterns: n[8], seq: n[9], trips: n[10], edges: n[11], points: n[12], grid: n[13].to_i64()
+        name_at: take(mut at, n[3] + 1), name_ch: take(mut at, n[4])
+        st_name: take(mut at, n[5]), st_lat: take(mut at, n[5]), st_lon: take(mut at, n[5])
+        rt_at: take(mut at, n[6] + 1), rt_ch: take(mut at, n[7]), rt_class: take(mut at, n[6])
+        pa_route: take(mut at, n[8]), pa_dir: take(mut at, n[8]), pa_seq: take(mut at, n[8] + 1), pa_trip: take(mut at, n[8] + 1)
+        sq_stop: take(mut at, n[9]), sq_edge: take(mut at, n[9]), sq_dt: take(mut at, n[9])
+        tr_mask: take(mut at, n[10]), tr_start: take(mut at, n[10])
+        ed_from: take(mut at, n[11]), ed_to: take(mut at, n[11]), ed_at: take(mut at, n[11] + 1)
+        pt_lat: take(mut at, n[12]), pt_lon: take(mut at, n[12])
+        end: 0
+    }
+    l.end = at
+    l
+}
+
+fn take(mut at: u64, n: u64) -> u64 {
+    let start = at
+    at += n
+    start
+}

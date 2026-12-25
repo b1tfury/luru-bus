@@ -1,0 +1,133 @@
+/// Look-up tables built once from the arena: who calls at a stop, and which stops are a
+/// short walk apart. Like the arena it is one flat `[i32]`.
+namespace bus.index
+
+/// How far a passenger will walk to change buses or reach a nearby stop, in metres.
+pub const WALK_M: f64 = 400.0
+/// Stops of one name this close are one place, such as the two sides of a road.
+const SAME_M: f64 = 600.0
+
+@derive(Copy)
+pub struct Tables {
+    /// Per stop (plus an end marker): first entry in `call`, whose items index the `sq` columns.
+    call_at: u64, call: u64
+    /// Per `sq` entry: its pattern, and seconds from the start of the trip.
+    pat: u64, cum: u64
+    /// Per stop (plus an end marker): first entry in the walk lists: other stop, seconds.
+    walk_at: u64, walk_to: u64, walk_s: u64
+    /// Per stop: the first stop of its place, and (at that stop) the place's calls in a week.
+    place: u64, weight: u64
+    end: u64
+}
+
+pub fn tables(l: bus.layout.Layout, walks: u64) -> Tables {
+    let call = l.stops + 2
+    let pat = call + l.seq
+    let cum = pat + l.seq
+    let walk_at = cum + l.seq
+    let walk_to = walk_at + l.stops + 1
+    let place = walk_to + walks * 2
+    Tables {
+        call_at: 1, call: call, pat: pat, cum: cum
+        walk_at: walk_at, walk_to: walk_to, walk_s: walk_to + walks
+        place: place, weight: place + l.stops, end: place + l.stops * 2
+    }
+}
+
+/// Word 0 of a built index is the number of walks, which fixes the rest.
+pub fn of(l: bus.layout.Layout, ix: [i32]) -> Tables { tables(l, ix[0].to_u64()) }
+
+pub fn metres(a: [i32], l: bus.layout.Layout, s: u64, t: u64) -> f64 {
+    let y = (a[l.st_lat + s] - a[l.st_lat + t]).to_f64() * 1.106
+    let x = (a[l.st_lon + s] - a[l.st_lon + t]).to_f64() * 1.084
+    std.f64.sqrt(x * x + y * y)
+}
+
+/// Seconds to walk `m` metres in a straight line: 1.2 m/s, and streets a third longer.
+pub fn walk_seconds(m: f64) -> i32 { (m * 1.3 / 1.2).to_i32() }
+
+/// Every ordered pair of stops within walking distance: (from, to, seconds), by `from`.
+fn walks(a: [i32], l: bus.layout.Layout) -> Vec<(u64, u64, i32)> {
+    let order: Vec<u64> = Vec.with_capacity(l.stops)
+    for s in 0..l.stops { order.push((a[l.st_lat + s].to_u64() << 32) | s) }
+    bus.order.sort(mut order)
+    let out: Vec<(u64, u64, i32)> = []
+    let lists = Vec.filled<u32>(l.stops, 0)
+    let pairs: Vec<(u64, u64, i32)> = []
+    for i in 0..order.len() {
+        let s = order[i] & 0xffff_ffff
+        let j = i + 1
+        while j < order.len() && ((order[j] >> 32) - (order[i] >> 32)).to_f64() * 1.106 <= WALK_M {
+            let t = order[j] & 0xffff_ffff
+            let m = metres(a, l, s, t)
+            if m <= WALK_M { pairs.push((s, t, walk_seconds(m))); lists[s] += 1; lists[t] += 1 }
+            j += 1
+        }
+    }
+    // Counting sort by the first stop.
+    let first = Vec.filled<u64>(l.stops, 0)
+    let sum: u64 = 0
+    for s in 0..l.stops { first[s] = sum; sum += lists[s].to_u64() }
+    out = Vec.filled<(u64, u64, i32)>(sum, (0, 0, 0))
+    for p in pairs {
+        out[first[p.0]] = (p.0, p.1, p.2)
+        first[p.0] = first[p.0] + 1
+        out[first[p.1]] = (p.1, p.0, p.2)
+        first[p.1] = first[p.1] + 1
+    }
+    out
+}
+
+pub fn build(a: [i32]) -> Vec<i32> {
+    let l = bus.layout.of(a)
+    let w = walks(a, l)
+    let t = tables(l, w.len())
+    let ix = Vec.filled<i32>(t.end, 0)
+    ix[0] = w.len().to_i32()
+    // Calls at each stop.
+    for q in 0..l.seq { let s = a[l.sq_stop + q].to_u64(); ix[t.call_at + s + 1] += 1 }
+    for s in 0..l.stops { ix[t.call_at + s + 1] += ix[t.call_at + s] }
+    let fill: Vec<i32> = Vec.with_capacity(l.stops)
+    for s in 0..l.stops { fill.push(ix[t.call_at + s]) }
+    let calls = Vec.filled<i32>(l.stops, 0)
+    for p in 0..l.patterns {
+        let week: i32 = 0
+        for r in a[l.pa_trip + p].to_u64()..a[l.pa_trip + p + 1].to_u64() { week += ones(a[l.tr_mask + r]) }
+        let cum: i32 = 0
+        for q in a[l.pa_seq + p].to_u64()..a[l.pa_seq + p + 1].to_u64() {
+            let s = a[l.sq_stop + q].to_u64()
+            ix[t.call + fill[s].to_u64()] = q.to_i32()
+            fill[s] += 1
+            calls[s] += week
+            ix[t.pat + q] = p.to_i32()
+            ix[t.cum + q] = cum
+            cum += a[l.sq_dt + q]
+        }
+    }
+    // Walks.
+    for i in 0..w.len() {
+        let one = w[i]
+        ix[t.walk_at + one.0 + 1] += 1
+        ix[t.walk_to + i] = one.1.to_i32()
+        ix[t.walk_s + i] = one.2
+    }
+    for s in 0..l.stops { ix[t.walk_at + s + 1] += ix[t.walk_at + s] }
+    // Places: stops are sorted by name, so only look back over the same name.
+    for s in 0..l.stops {
+        let home = s
+        let k = s
+        while k > 0 && a[l.st_name + k - 1] == a[l.st_name + s] {
+            k -= 1
+            if metres(a, l, s, k) < SAME_M { home = ix[t.place + k].to_u64() }
+        }
+        ix[t.place + s] = home.to_i32()
+        ix[t.weight + home] += calls[s]
+    }
+    ix
+}
+
+pub fn ones(m: i32) -> i32 {
+    let n: i32 = 0
+    for d in 0..7u32 { n += ((m.to_u32() >> d) & 1).to_i32() }
+    n
+}

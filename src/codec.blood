@@ -1,0 +1,247 @@
+/// A context-mixing arithmetic coder. One `Coder` either writes or reads; every `bit`, `num`
+/// and `sym` call takes the value to write (ignored when reading) and returns the value, so the
+/// packer and the unpacker are the same code and can't drift apart.
+namespace bus.codec
+
+const FIX: u64 = 4096
+const BITS: u32 = 24
+const SLOTS: u64 = 16_777_216
+const MAX_CTX: u64 = 7
+/// Mixer weights in a set: one per context and how sure it is.
+const SET: u64 = 56
+/// How fast the mixers learn.
+const RATE: i64 = 2
+/// Mixer weight sets: 64 kinds, times how well the first two contexts are known.
+const SETS: u64 = 1024
+
+pub struct Coder {
+    writing: bool
+    lo: u64 = 0
+    hi: u64 = 0xffff_ffff
+    x: u64 = 0
+    at: u64 = 0
+    pub bytes: Vec<u8>
+    /// Per slot: probability of a one in the top 22 bits, a hit count in the low 10.
+    slots: Vec<u32>
+    weights: Vec<i32>
+    stretches: Vec<i32>
+    /// Last correction: what really happened after each guess, per kind and place in the number.
+    fixes: Vec<i32>
+    /// Hashed contexts for the value being coded; the caller fills `n` of them.
+    ctx: [u32; 7]
+    n: u64 = 0
+    kind: u64 = 0
+}
+
+fn squash(d: i64) -> i64 {
+    if d > 2047 { return 4095 }
+    if d < -2047 { return 1 }
+    let t: [i64; 33] = [1, 2, 3, 6, 10, 16, 27, 45, 73, 120, 194, 310, 488, 747, 1101, 1546, 2047, 2549, 2994, 3348, 3607, 3785, 3901, 3975, 4022, 4050, 4068, 4079, 4085, 4089, 4092, 4093, 4094]
+    let w = d % 128
+    if w < 0 { w += 128 }
+    let i = ((d - w) / 128 + 16).to_u64()
+    (t[i] * (128 - w) + t[i + 1] * w + 64) / 128
+}
+
+fn stretch_table() -> Vec<i32> {
+    let t = Vec.filled<i32>(4096, 2047)
+    let next: i64 = 0
+    for i in 0..4095u64 {
+        let x = i.to_i64() - 2047
+        let v = squash(x)
+        while next <= v {
+            t[next.to_u64()] = x.to_i32()
+            next += 1
+        }
+    }
+    t
+}
+
+fn start(writing: bool, move bytes: Vec<u8>) -> Coder {
+    Coder {
+        writing: writing
+        bytes: move bytes
+        slots: Vec.filled<u32>(SLOTS, 0x8000_0000)
+        weights: Vec.filled<i32>(SETS * 2 * SET, 22000)
+        stretches: stretch_table()
+        fixes: Vec.from_fn<i32>(FIX * 33, |i| { (squash((i % 33).to_i64() * 128 - 2048) * 16).to_i32() })
+        ctx: [0; 7]
+    }
+}
+
+pub fn Coder.writer() -> Coder { start(true, []) }
+
+pub fn Coder.reader(data: [u8]) -> Coder {
+    let c = start(false, data.to_vec())
+    for _i in 0..4 { c.x = (c.x << 8) | next_byte(mut c) }
+    c
+}
+
+fn next_byte(mut c: Coder) -> u64 {
+    let b: u64 = if c.at < c.bytes.len() { c.bytes[c.at].to_u64() } else { 0 }
+    c.at += 1
+    b
+}
+
+/// Flushes a writer. Call once, after the last value.
+pub fn Coder.finish(mut c: Coder) {
+    for i in 0..4 { c.bytes.push(((c.lo >> (24 - i.to_u32() * 8)) & 255).to_u8()) }
+}
+
+@overflow(wrap)
+@inline
+pub fn mix(a: u32, b: u32) -> u32 {
+    let h = (a ^ (b * 0x9E37_79B1)) * 0x85EB_CA6B
+    h ^ (h >> 15)
+}
+
+/// Starts a value of `kind` (below 64): the first context is the kind alone.
+@inline
+pub fn Coder.begin(mut c: Coder, kind: u32) {
+    c.kind = kind.to_u64()
+    c.ctx[0] = mix(kind + 1, 77)
+    c.n = 1
+}
+
+/// Adds a context for the next value. The most specific one should come last.
+@inline
+pub fn Coder.with(mut c: Coder, v: u32) {
+    c.ctx[c.n] = mix(mix(c.kind.to_u32() * 8 + c.n.to_u32() + 1000, 5), v)
+    c.n += 1
+}
+
+fn known(slot: u32) -> u64 {
+    let n = slot & 1023
+    if n == 0 { 0 } else if n < 3 { 1 } else if n < 12 { 2 } else { 3 }
+}
+
+/// How sure one context is, from 0 for never seen to 7.
+fn sure(slot: u32) -> u64 {
+    let n = slot & 1023
+    if n < 4 { n.to_u64() } else if n < 7 { 4 } else if n < 12 { 5 } else if n < 30 { 6 } else { 7 }
+}
+
+@overflow(wrap)
+fn Coder.bit(mut c: Coder, node: u32, bit: bool) -> bool {
+    let idx: [u64; 7] = [0; 7]
+    let ow: [u64; 7] = [0; 7]
+    let st: [i64; 7] = [0; 7]
+    let n = c.n
+    for i in 0..n {
+        let k = (mix(c.ctx[i], node) >> (32 - BITS)).to_u64()
+        idx[i] = k
+        ow[i] = i * 8 + sure(c.slots[k])
+        st[i] = c.stretches[(c.slots[k] >> 20).to_u64()].to_i64()
+    }
+    let set = (c.kind * 16 + known(c.slots[idx[n - 1]]) * 4 + known(c.slots[idx[n / 2]])) * SET
+    // A second mixer, chosen by the place in the number; the two guesses are averaged.
+    let set2 = (SETS + c.kind * 16 + (mix(node, 9) & 15).to_u64()) * SET
+    let dot: i64 = 0
+    let dot2: i64 = 0
+    for i in 0..n {
+        dot += st[i] * c.weights[set + i].to_i64()
+        dot2 += st[i] * c.weights[set2 + ow[i]].to_i64()
+    }
+    let p1 = squash(dot >> 16)
+    let p2 = squash(dot2 >> 16)
+    let d = (dot + dot2) >> 17
+    let pm = squash(d)
+    let dc = if d > 2047 { 2047 } else if d < -2047 { -2047 } else { d }
+    let pos = (dc + 2048).to_u64()
+    let f = (mix(mix(c.kind.to_u32(), node), 3) >> 20).to_u64() * 33 + pos / 128
+    let wt = (pos % 128).to_i64()
+    let fixed = (c.fixes[f].to_i64() * (128 - wt) + c.fixes[f + 1].to_i64() * wt) >> 11
+    let p = (pm + fixed + 1) / 2
+    if p < 1 { p = 1 }
+    if p > 4095 { p = 4095 }
+    // Arithmetic coding step, 12-bit probability refined to 16 bits of range.
+    let mid = c.lo + (c.hi - c.lo) / 4096 * p.to_u64()
+    let y = if c.writing { bit } else { c.x <= mid }
+    if y { c.hi = mid } else { c.lo = mid + 1 }
+    while ((c.lo ^ c.hi) & 0xff00_0000) == 0 {
+        if c.writing { c.bytes.push((c.hi >> 24).to_u8()) }
+        c.lo = (c.lo << 8) & 0xffff_ffff
+        c.hi = ((c.hi << 8) & 0xffff_ffff) | 255
+        if !c.writing { c.x = ((c.x << 8) & 0xffff_ffff) | next_byte(mut c) }
+    }
+    let near = if wt >= 64 { f + 1 } else { f }
+    let fg: i64 = if y { 65535 } else { 0 }
+    c.fixes[near] = (c.fixes[near].to_i64() + ((fg - c.fixes[near].to_i64()) >> 6)).to_i32()
+    let goal: i64 = if y { 4095 } else { 0 }
+    for i in 0..n {
+        let w = c.weights[set + i].to_i64() + ((st[i] * (goal - p1) * RATE + 0x400) >> 11)
+        c.weights[set + i] = w.to_i32()
+        let w2 = c.weights[set2 + ow[i]].to_i64() + ((st[i] * (goal - p2) * RATE + 0x400) >> 11)
+        c.weights[set2 + ow[i]] = w2.to_i32()
+        let s = c.slots[idx[i]]
+        let count = s & 1023
+        let pr = (s >> 10).to_i64()
+        let full: i64 = if y { 4_194_303 } else { 0 }
+        let moved = pr + (full - pr) * 2 / (count.to_i64() * 2 + 3)
+        c.slots[idx[i]] = (moved.to_u32() << 10) | (if count < 30 { count + 1 } else { count })
+    }
+    y
+}
+
+/// Codes a non-negative number: its bit length in unary, then its bits from the top.
+pub fn Coder.num(mut c: Coder, v: u32) -> u32 {
+    let m = v.to_u64() + 1
+    let len: u32 = 0
+    if c.writing { while (m >> (len + 1)) != 0 { len += 1 } }
+    let k: u32 = 0
+    while c.bit(k, k < len) { k += 1 }
+    let got: u64 = 1
+    let j = k
+    while j > 0 {
+        j -= 1
+        let b = c.bit(mix(k + 40, got.to_u32()), ((m >> j) & 1) == 1)
+        got = got * 2 + (if b { 1 } else { 0 })
+    }
+    (got - 1).to_u32()
+}
+
+/// Codes a signed number.
+pub fn Coder.int(mut c: Coder, v: i32) -> i32 {
+    let z = if v < 0 { (0 - v).to_u32() * 2 - 1 } else { v.to_u32() * 2 }
+    let g = c.num(z)
+    if (g & 1) == 1 { 0 - ((g + 1) / 2).to_i32() } else { (g / 2).to_i32() }
+}
+
+/// Codes a 7-bit symbol.
+pub fn Coder.sym(mut c: Coder, v: u32) -> u32 {
+    let got: u32 = 1
+    for i in 0..7 {
+        let b = c.bit(got + 200, ((v >> (6 - i.to_u32())) & 1) == 1)
+        got = got * 2 + (if b { 1 } else { 0 })
+    }
+    got - 128
+}
+
+test "values survive a round trip" {
+    let w = Coder.writer()
+    for i in 0..3000u32 {
+        w.begin(1); w.with(i % 7)
+        assert w.num(i * i % 977) == i * i % 977
+        w.begin(2); w.with(i % 3); w.with(i % 11)
+        w.int(500 - (i % 1000).to_i32())
+        w.begin(3)
+        w.sym(i % 128)
+    }
+    w.finish()
+    let r = Coder.reader(w.bytes)
+    for i in 0..3000u32 {
+        r.begin(1); r.with(i % 7)
+        assert r.num(0) == i * i % 977
+        r.begin(2); r.with(i % 3); r.with(i % 11)
+        assert r.int(0) == 500 - (i % 1000).to_i32()
+        r.begin(3)
+        assert r.sym(0) == i % 128
+    }
+}
+
+test "repeated values cost almost nothing" {
+    let w = Coder.writer()
+    for _i in 0..8000 { w.begin(1); w.num(12) }
+    w.finish()
+    assert w.bytes.len() < 400
+}

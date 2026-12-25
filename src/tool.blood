@@ -1,0 +1,28 @@
+/// The packer the weekly refresh runs: `bus-pack IN.bin OUT.pack`.
+namespace bus.tool
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let args = std.os.args()
+    if args.len() != 2 {
+        std.sys.Stdio.eprintln("usage: bus-pack ARENA.bin OUT.pack")
+        return 2
+    }
+    let raw = std.sys.Fs.read(args[0])?
+    let a: Vec<i32> = Vec.with_capacity(raw.len() / 4)
+    for i in 0..raw.len() / 4 {
+        let v: u32 = 0
+        for k in 0..4u64 { v |= raw[i * 4 + k].to_u32() << (k.to_u32() * 8) }
+        a.push(v.to_i32())
+    }
+    let is_map = a.len() > 0 && a[0] == bus.chart.MAGIC
+    let packed = if is_map { bus.chart.pack(mut a) } else { bus.pack.pack(mut a) }
+    let back = Vec.filled<i32>(if is_map { bus.chart.words(packed) } else { bus.pack.words(packed) }, 0)
+    if is_map { bus.chart.unpack(packed, mut back) } else { bus.pack.unpack(packed, mut back) }
+    if back.len() != a.len() { std.sys.Stdio.eprintln("round trip changed the length"); return 1 }
+    for i in 0..a.len() {
+        if a[i] != back[i] { std.sys.Stdio.eprintln("round trip changed word $i"); return 1 }
+    }
+    std.sys.Stdio.write_out("packed ${raw.len()} bytes to ${packed.len()}\n")?
+    std.sys.Fs.write(args[1], packed)?
+    0
+}

@@ -1,0 +1,57 @@
+# luru-bus
+
+Live at <https://b1tfury.github.io/luru-bus/>.
+
+Bengaluru bus times that work without a connection. Pick two stops, a day and a time, and it
+lists the next BMTC buses, with changes where they help, on a map of the city.
+
+The engine is written in [Blood](https://github.com/anomalyco/blood) and compiled to WebAssembly.
+One 0.29 MB file, `bus.wasm`, holds the engine, 9,979 stops, 5,005 routes, 67,343 trips and the map.
+The whole app is a download of about 263 KB. After the first visit it needs no network.
+
+## What the times mean
+
+- These are timetable times, not live ones.
+- The time a bus leaves its first stop is the published one, to the minute.
+- Times at later stops are BMTC's own estimates at a steady speed. The app keeps them within
+  30 seconds of the feed, 7.5 seconds on average. Traffic is not in them.
+- The feed has no holiday calendar, so holidays show the normal timetable.
+- Drawn routes stay within about 80 m of the feed's lines.
+
+## IDs
+
+- A stop ID, such as `906CET`, is the stop's place on a 5 m grid. It is this app's own, not BMTC's,
+  and stays the same for as long as the stop does not move.
+- A bus ID, such as `KBS-1K/A/1415`, is the route, the direction (A or B) and the time the trip
+  leaves its first stop. The feed does not say which vehicle runs a trip.
+
+## Build
+
+    ./build.sh GTFS_DIR                       # unzipped bmtc.zip; writes dist/
+    python3 test/verify.py GTFS_DIR out/bus.wasm
+    blood test
+
+`verify.py` compares every stop time in the app with the feed and runs several hundred searches
+against a plain scan of it.
+
+`.github/workflows/publish.yml` runs every Monday. It fetches the newest feed and, if its version
+changed, rebuilds, checks and publishes the site. If a check fails, the old site stays up.
+
+The map changes rarely, so it is stored in `data/map.bin`. To renew it, run `pipeline/fetch_map.py`
+and then `pipeline/build_map.py` (these need pyarrow and shapely).
+
+## Code
+
+| Part | What it does |
+| --- | --- |
+| `pipeline/build_arena.py` | Turns the feed into flat columns, described in `src/layout.blood` |
+| `src/codec.blood`, `src/pack.blood`, `src/chart.blood` | Pack and unpack the timetable and the map |
+| `src/index.blood`, `src/plan.blood`, `src/find.blood` | Look-up tables, journeys, stop search |
+| `web/` | The page, its canvas map and the service worker |
+
+## Data
+
+Timetable: [Vonter/bmtc-gtfs](https://github.com/Vonter/bmtc-gtfs), collected from BMTC's Namma BMTC app.
+Map: © OpenStreetMap contributors, Overture Maps Foundation. Both, and the data in this repository
+made from them, are under the [ODbL](https://opendatacommons.org/licenses/odbl/1-0/).
+This is not an official BMTC app.

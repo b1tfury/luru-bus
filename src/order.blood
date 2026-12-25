@@ -1,0 +1,42 @@
+/// One small sort for everything. The standard library's is faster but takes 25 KB of the
+/// download, once for each kind of thing sorted, so callers pack what they compare into a `u64`.
+namespace bus.order
+
+pub fn sort(mut v: Vec<u64>) {
+    let n = v.len()
+    let root = n / 2
+    while root > 0 { root -= 1; sink(mut v, root, n) }
+    while n > 1 {
+        n -= 1
+        let top = v[0]
+        v[0] = v[n]
+        v[n] = top
+        sink(mut v, 0, n)
+    }
+}
+
+/// Moves item `from` of a heap of `n` down to its place.
+fn sink(mut v: Vec<u64>, from: u64, n: u64) {
+    let i = from
+    let x = v[i]
+    loop {
+        let k = i * 2 + 1
+        if k >= n { break }
+        if k + 1 < n && v[k + 1] > v[k] { k += 1 }
+        if v[k] <= x { break }
+        v[i] = v[k]
+        i = k
+    }
+    v[i] = x
+}
+
+test "sorts" {
+    let v: Vec<u64> = []
+    let x: u64 = 7
+    for _i in 0..1000 { x = x * 1103 % 65_537; v.push(x) }
+    sort(mut v)
+    for i in 1..1000u64 { assert v[i - 1] <= v[i] }
+    let none: Vec<u64> = []
+    sort(mut none)
+    assert none.len() == 0
+}

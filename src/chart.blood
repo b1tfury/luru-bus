@@ -1,0 +1,112 @@
+/// The basemap: roads, railways, lakes, parks and place names, in one flat `[i32]`.
+/// `pipeline/build_map.py` writes the layout below.
+namespace bus.chart
+
+pub const MAGIC: i32 = 0x424C524D
+pub const VERSION: i32 = 2
+pub const HEADER: u64 = 16
+
+@derive(Copy)
+struct Layout {
+    shapes: u64, points: u64, places: u64
+    kind: u64, at: u64, lat: u64, lon: u64
+    name_at: u64, name_ch: u64, p_lat: u64, p_lon: u64
+    end: u64
+}
+
+fn layout(a: [i32]) -> Layout {
+    let s = a[2].to_u64()
+    let p = a[3].to_u64()
+    let n = a[4].to_u64()
+    let ch = a[5].to_u64()
+    let kind = HEADER
+    let at = kind + s
+    let lat = at + s + 1
+    let name_at = lat + p * 2
+    let name_ch = name_at + n + 1
+    Layout {
+        shapes: s, points: p, places: n, kind: kind, at: at, lat: lat, lon: lat + p
+        name_at: name_at, name_ch: name_ch, p_lat: name_ch + ch, p_lon: name_ch + ch + n
+        end: name_ch + ch + n * 2
+    }
+}
+
+pub fn pack(mut a: [i32]) -> Vec<u8> {
+    let c = bus.codec.Coder.writer()
+    walk(mut c, mut a)
+    c.finish()
+    let out = bus.pack.header_bytes(a, HEADER)
+    std.Vec.append_copy(mut out, c.bytes)
+    out
+}
+
+/// How many words `unpack` needs, or 0 if `data` isn't a map this version can read.
+pub fn words(data: [u8]) -> u64 {
+    if data.len() < HEADER * 4 { return 0 }
+    let h = [0i32; 16]
+    bus.pack.read_header(data, mut h, HEADER)
+    if h[0] != MAGIC || h[1] != VERSION { return 0 }
+    layout(h).end
+}
+
+pub fn unpack(data: [u8], mut a: [i32]) {
+    bus.pack.read_header(data, mut a, HEADER)
+    let c = bus.codec.Coder.reader(data[HEADER * 4..])
+    walk(mut c, mut a)
+}
+
+priv const K_KIND: u32 = 30
+priv const K_COUNT: u32 = 31
+priv const K_JUMP: u32 = 32
+priv const K_LAT: u32 = 33
+priv const K_LON: u32 = 34
+priv const K_PLACE: u32 = 35
+priv const K_NAME: u32 = 36
+
+fn walk(mut c: bus.codec.Coder, mut a: [i32]) {
+    let l = layout(a)
+    let kind: i32 = 0
+    let lat: i32 = 0
+    let lon: i32 = 0
+    let n: u64 = 0
+    a[l.at] = 0
+    for s in 0..l.shapes {
+        c.begin(K_KIND)
+        kind += c.num((a[l.kind + s] - kind).to_u32()).to_i32()
+        a[l.kind + s] = kind
+        let k = kind.to_u32()
+        c.begin(K_COUNT); c.with(k)
+        let count = c.num((a[l.at + s + 1] - n.to_i32()).to_u32()).to_u64()
+        c.begin(K_JUMP); c.with(k)
+        lat += c.int(a[l.lat + n] - lat)
+        c.begin(K_JUMP); c.with(k + 100)
+        lon += c.int(a[l.lon + n] - lon)
+        a[l.lat + n] = lat
+        a[l.lon + n] = lon
+        n += 1
+        let u: i32 = 0
+        let v: i32 = 0
+        for _i in 1..count {
+            let trend = bus.codec.mix(bus.pack.signed(u), bus.pack.signed(v))
+            c.begin(K_LAT); c.with(k); c.with(trend); c.with(bus.codec.mix(trend, k))
+            let d = c.int(a[l.lat + n] - lat)
+            c.begin(K_LON); c.with(bus.pack.signed(d)); c.with(bus.codec.mix(trend, bus.pack.signed(d))); c.with(bus.codec.mix(k, bus.pack.signed(d)))
+            v = c.int(a[l.lon + n] - lon)
+            u = d
+            lat += u
+            lon += v
+            a[l.lat + n] = lat
+            a[l.lon + n] = lon
+            n += 1
+        }
+        a[l.at + s + 1] = n.to_i32()
+    }
+    let grid = a[6]
+    bus.pack.text(mut c, mut a, K_NAME, l.places, l.name_at, l.name_ch)
+    for p in 0..l.places {
+        c.begin(K_PLACE); c.with(1)
+        a[l.p_lat + p] = c.int(a[l.p_lat + p] - 1_297_000 / grid) + 1_297_000 / grid
+        c.begin(K_PLACE); c.with(2)
+        a[l.p_lon + p] = c.int(a[l.p_lon + p] - 7_759_000 / grid) + 7_759_000 / grid
+    }
+}

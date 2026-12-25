@@ -1,0 +1,141 @@
+/// Finds places by what someone types: part of a name, a stop number, or a near miss.
+namespace bus.find
+
+fn lower(c: u8) -> u8 { if c >= 'A' && c <= 'Z' { c + 32 } else { c } }
+
+fn wordy(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') }
+
+/// Splits into lowercase words of letters and digits.
+fn words(s: [u8]) -> Vec<Vec<u8>> {
+    let out: Vec<Vec<u8>> = []
+    let word: Vec<u8> = []
+    for raw in s {
+        let c = lower(raw)
+        if wordy(c) { word.push(c) } else if word.len() > 0 { out.push(move word); word = [] }
+    }
+    if word.len() > 0 { out.push(move word) }
+    out
+}
+
+/// Fewest single-letter changes that turn `want` into some beginning of `have`, up to `cap`.
+fn misses(want: [u8], have: [u8], cap: u32) -> u32 {
+    let row: Vec<u32> = Vec.with_capacity(have.len() + 1)
+    for j in 0..have.len() + 1 { row.push(j.to_u32()) }
+    for i in 0..want.len() {
+        let diag = row[0]
+        row[0] = i.to_u32() + 1
+        let low = row[0]
+        for j in 0..have.len() {
+            let change = diag + (if want[i] == have[j] { 0 } else { 1 })
+            diag = row[j + 1]
+            row[j + 1] = std.num.min(change, std.num.min(row[j + 1], row[j]) + 1)
+            low = std.num.min(low, row[j + 1])
+        }
+        if low > cap { return cap + 1 }
+    }
+    let best = cap + 1
+    for j in 0..row.len() { best = std.num.min(best, row[j]) }
+    best
+}
+
+/// Words people add that stop names often lack.
+fn filler(w: [u8]) -> bool {
+    let list: [str; 9] = ["bus", "stand", "stop", "station", "terminal", "near", "the", "road", "metro"]
+    for f in list { if w.len() == f.len() && misses(w, std.bytes.of_str(f), 0) == 0 { return true } }
+    false
+}
+
+/// The words of a name, then each pair of neighbours joined, so "whitefield" finds "White Field".
+fn name_words(s: [u8]) -> Vec<Vec<u8>> {
+    let out = words(s)
+    let n = out.len()
+    for i in 1..std.num.max(n, 1) {
+        let both = out[i - 1].clone()
+        for c in out[i] { both.push(c) }
+        out.push(move both)
+    }
+    out
+}
+
+/// How badly `name` fits the typed words: 0 is best, `.None` is no match.
+fn fit(typed: Vec<Vec<u8>>, name: Vec<Vec<u8>>) -> Option<u32> {
+    let total: u32 = 0
+    for i in 0..typed.len() {
+        let w: [u8] = typed[i]
+        let cap: u32 = if w.len() >= 7 { 2 } else if w.len() >= 4 { 1 } else { 0 }
+        let best: u32 = 1000
+        for k in 0..name.len() {
+            let h: [u8] = name[k]
+            let m = misses(w, h, cap)
+            if m > cap { continue }
+            let whole = h.len() == w.len()
+            let cost = m * 40 + (if whole { 0 } else { 3 }) + (if k == i { 0 } else { 2 })
+            best = std.num.min(best, cost)
+        }
+        if best == 1000 {
+            if !filler(w) || typed.len() == 1 { return .None }
+            best = 12
+        }
+        total += best
+    }
+    // `name` holds n words and n - 1 joined pairs; words nobody typed count a little.
+    let n = (name.len() + 1) / 2
+    if n > typed.len() { total += std.num.min(n - typed.len(), 4).to_u32() }
+    .Some(total)
+}
+
+/// A stop's ID says where it is, so it stays the same when the timetable is refreshed: its place
+/// on a 5 m grid from 12.5 N 77 E, 15 bits each way, in base 32 without i, l, o and u.
+pub fn stop_id(a: [i32], l: bus.layout.Layout, s: u64) -> u32 {
+    let y = ((a[l.st_lat + s] - 1_250_000) / 5).to_u32()
+    let x = ((a[l.st_lon + s] - 7_700_000) / 5).to_u32()
+    y << 15 | x
+}
+
+/// Reads a typed stop ID; 0 if it isn't one.
+fn read_id(w: [u8]) -> u32 {
+    if w.len() != 6 { return 0 }
+    let v: u32 = 0
+    for c in w {
+        let k: u32 = 99
+        let i: u32 = 0
+        for x in std.bytes.of_str("0123456789abcdefghjkmnpqrstvwxyz") { if x == c { k = i }; i += 1 }
+        if k == 99 { return 0 }
+        v = v << 5 | k
+    }
+    v
+}
+
+/// Writes the first stop of each matching place to `out`, best first, and returns how many.
+pub fn places(a: [i32], ix: [i32], text: [u8], mut out: [i32]) -> u32 {
+    let l = bus.layout.of(a)
+    let t = bus.index.of(l, ix)
+    let typed = words(text)
+    if typed.len() == 0 { return 0 }
+    // A stop ID is six letters and digits: see `stop_id`.
+    let id = if typed.len() == 1 { read_id(typed[0]) } else { 0 }
+    // Cost, then traffic, then stop, packed so that plain order is best first.
+    let rows: Vec<u64> = []
+    let name_id: i32 = -1
+    let score: Option<u32> = .None
+    let buf: Vec<u8> = []
+    for s in 0..l.stops {
+        if id != 0 && stop_id(a, l, s) == id { rows.push(ix[t.place + s].to_u64()) }
+        if ix[t.place + s] != s.to_i32() { continue }
+        if a[l.st_name + s] != name_id {
+            name_id = a[l.st_name + s]
+            buf.clear()
+            for i in a[l.name_at + name_id.to_u64()].to_u64()..a[l.name_at + name_id.to_u64() + 1].to_u64() { buf.push(a[l.name_ch + i].to_u8()) }
+            score = fit(typed, name_words(buf))
+        }
+        if score is .Some(cost) {
+            // Busy places first: each doubling of traffic is worth about two points.
+            let calls = ix[t.weight + s]
+            rows.push((cost * 8 + 400 - bus.pack.size(calls) * 12).to_u64() << 40 | (0xff_ffff - calls).to_u64() << 16 | s)
+        }
+    }
+    bus.order.sort(mut rows)
+    let count = std.num.min(rows.len(), out.len())
+    for i in 0..count { out[i] = (rows[i] & 0xffff).to_i32() }
+    count.to_u32()
+}
