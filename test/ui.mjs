@@ -4,10 +4,11 @@
 import fs from "node:fs";
 import zlib from "node:zlib";
 import { createRequire } from "node:module";
+import { regressions } from "./regressions.mjs";
 import { serve } from "../tools/serve.mjs";
 
 const { chromium } = createRequire(import.meta.url)("playwright");
-const LIMIT = 257_000; // bytes to download, gzipped
+const LIMIT = 256_400; // bytes to download, gzipped (zlib builds vary)
 const SIZES = {
   "phone-small": [320, 568, 1], phone: [390, 844, 1], "phone-large": [430, 932, 1], "phone-side": [844, 390, 1],
   "tablet": [820, 1180, 1], "tablet-side": [1180, 820, 1], laptop: [1440, 900, 0], desktop: [1920, 1080, 0],
@@ -53,7 +54,7 @@ async function offline(base) {
   const site = await serve({ base, offline: true });
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } }), page = await ctx.newPage();
   const outside = [];
-  page.on("request", (r) => { if (!r.url().startsWith(site.url) && !/^(blob|data):/.test(r.url())) outside.push(r.url()); });
+  ctx.on("request", (r) => { if (!r.url().startsWith(site.url) && !/^(blob|data):/.test(r.url())) outside.push(r.url()); });
   await page.goto(site.url);
   await ready(page);
   await page.evaluate(() => navigator.serviceWorker.ready);
@@ -64,6 +65,33 @@ async function offline(base) {
   await page.reload();
   const ok = await page.waitForFunction(() => document.body.innerText.includes("KBS-1K"), null, { timeout: 15_000 }).then(() => true, () => false);
   expect(ok, `offline at ${base}: no answer without a network`);
+  // Close the only tab. The next visit has to start from the worker's cache,
+  // with no in-memory engine, and handle a new question from scratch.
+  await page.close();
+  const cold = await ctx.newPage();
+  cold.on("pageerror", (e) => problems.push(`offline at ${base}: ${e}`));
+  await cold.emulateMedia({ reducedMotion: "reduce", colorScheme: base === "/" ? "light" : "dark" });
+  await cold.goto(site.url + "#day=mon&at=15:00");
+  await ready(cold);
+  await cold.fill("#from", "906CET");
+  await cold.press("#from", "Enter");
+  expect((await cold.innerText("#out")).includes("906CET"), `offline at ${base}: missing stop board`);
+  await cold.fill("#to", "9AEB54");
+  await cold.click("#hit0");
+  const first = cold.locator(".bus").first();
+  expect((await first.innerText()).includes("KBS-1K"), `offline at ${base}: wrong first bus`);
+  await first.click();
+  const stops = await cold.locator(".stops li").allTextContents();
+  expect(stops[0]?.includes("Domlur") && stops.at(-1)?.includes("Kempegowda"), `offline at ${base}: missing route ends`);
+  await cold.waitForFunction(() => document.getElementById("map").width > 300);
+  await cold.waitForTimeout(300);
+  await cold.screenshot({ path: `out/shots/offline-${base === "/" ? "root" : "subpath"}.png` });
+  await cold.click("#grip");
+  expect(await cold.isVisible("#play"), `offline at ${base}: missing map controls`);
+  await cold.click("#grip");
+  await cold.click(".back");
+  await cold.click("#swap");
+  expect(await cold.inputValue("#to") === "Domlur", `offline at ${base}: swap failed`);
   expect(!outside.length, `at ${base}: the page asked other sites for ${outside}`);
   await ctx.close();
 }
@@ -71,6 +99,7 @@ async function offline(base) {
 const site = await serve();
 const jobs = Object.entries(SIZES).flatMap(([n, s]) => ["light", "dark"].map((c) => () => look(n, s, c, site.url)));
 await Promise.all(Array.from({ length: 4 }, async () => { while (jobs.length) await jobs.shift()(); }));
+await regressions(browser, site.url);
 site.close();
 await Promise.all(["/", "/luru-bus/"].map(offline));
 await browser.close();

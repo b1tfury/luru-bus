@@ -17,12 +17,10 @@ export class BusMap {
     this.gf = this.over.getContext("2d");
     this.engine = engine;
     this.g = canvas.getContext("2d");
-    this.x = wx(7759500); this.y = wy(1297300); this.k = 0.02; this.pad = 0;
-    this.build();
+    this.x = wx(7759500); this.y = wy(1297300); this.k = 0.031;
     this.theme();
     this.listen();
     new ResizeObserver(() => this.resize()).observe(canvas);
-    this.resize();
   }
 
   build() {
@@ -37,32 +35,16 @@ export class BusMap {
     this.cells = new Map();
     const cell = (x, y) => {
       const key = Math.floor(x / CELL) + "," + Math.floor(y / CELL);
-      if (!this.cells.has(key)) this.cells.set(key, { path: new Path2D(), busy: new Path2D(), stops: [] });
+      if (!this.cells.has(key)) this.cells.set(key, { path: new Path2D(), stops: [] });
       return this.cells.get(key);
     };
-    // Buses a week over each edge, then over each piece of road: many edges share one.
-    const calls = new Int32Array(t.edges), roads = new Map();
-    for (let p = 0; p < t.patterns; p++) {
-      let week = 0;
-      for (let r = t.paTrip[p]; r < t.paTrip[p + 1]; r++) for (let m = t.trMask[r]; m; m &= m - 1) week++;
-      for (let q = t.paSeq[p]; q < t.paSeq[p + 1] - 1; q++) calls[t.sqEdge[q]] += week;
-    }
     for (let e = 0; e < t.edges; e++) {
-      const a = t.edFrom[e], b = t.edTo[e];
-      // A hop of many kilometres with no bends has no road geometry worth drawing.
+      const a = t.edFrom[e], b = t.edTo[e], x = wx(t.stLon[a]), y = wy(t.stLat[a]);
       if (t.edAt[e + 1] === t.edAt[e] && Math.hypot(t.stLat[a] - t.stLat[b], t.stLon[a] - t.stLon[b]) > 2500) continue;
-      let u = wx(t.stLon[a]), v = wy(t.stLat[a]);
-      const to = (x, y) => {
-        const key = u < x || (u === x && v < y) ? `${u},${v},${x},${y}` : `${x},${y},${u},${v}`, had = roads.get(key);
-        if (had) had[4] += calls[e]; else roads.set(key, [u, v, x, y, calls[e]]);
-        u = x; v = y;
-      };
-      for (let i = t.edAt[e]; i < t.edAt[e + 1]; i++) to(wx(t.ptLon[i] * t.grid), wy(t.ptLat[i] * t.grid));
-      to(wx(t.stLon[b]), wy(t.stLat[b]));
-    }
-    for (const [u, v, x, y, n] of roads.values()) {
-      const p = cell(u, v)[n > 1400 ? "busy" : "path"];
-      p.moveTo(u, v); p.lineTo(x, y);
+      const path = cell(x, y).path, points = [];
+      path.moveTo(x, y);
+      this.edge(points, e);
+      for (const point of points) path.lineTo(...point);
     }
     for (let s = 0; s < t.stops; s++) cell(wx(t.stLon[s]), wy(t.stLat[s])).stops.push(s);
     for (const { stops } of this.cells.values()) stops.sort((a, b) => t.weight[t.place[b]] - t.weight[t.place[a]]);
@@ -76,20 +58,23 @@ export class BusMap {
   }
 
   theme() {
-    this.col = Object.fromEntries(["land", "water", "park", "road", "rail", "metro", "bus", "bus-busy", "ink", "mute", "sheet", "go", "stop", "head", "next", "dot"].map((n) => [n, css("--" + n)]));
+    this.col = Object.fromEntries(["land", "water", "park", "road", "rail", "metro", "bus", "ink", "mute", "sheet", "go", "stop", "dot"].map((n) => [n, css("--" + n)]));
     this.draw();
   }
 
   resize() {
     const r = this.canvas.getBoundingClientRect(), d = Math.min(devicePixelRatio || 1, 2.5);
-    if (!r.width) return;
+    if (!r.width) { this.w = 0; return; }
+    if (!this.cells) this.build();
     this.w = r.width; this.h = r.height; this.d = d;
     for (const c of [this.canvas, this.over]) { c.width = r.width * d; c.height = r.height * d; }
+    if (this.bounds) this.fit(this.bounds);
     this.draw();
+    this.beat();
   }
 
   /** The middle of the part of the map the sheet does not cover. */
-  mid() { return [this.w / 2, (this.h - this.pad) / 2]; }
+  mid() { return [this.w / 2, this.h / 2]; }
   world(px, py) { const [mx, my] = this.mid(); return [this.x + (px - mx) / this.k, this.y + (py - my) / this.k]; }
   screen(x, y) { const [mx, my] = this.mid(); return [(x - this.x) * this.k + mx, (y - this.y) * this.k + my]; }
 
@@ -98,9 +83,9 @@ export class BusMap {
   }
 
   paint() {
+    if (!this.w) return;
     this.glide();
     const { g, k, d, w, h, col, t } = this;
-    if (!w || !col) return;
     const [mx, my] = this.mid();
     const view = () => g.setTransform(k * d, 0, 0, k * d, (mx - this.x * k) * d, (my - this.y * k) * d);
     const px = 1 / k, mpp = M / k;
@@ -118,27 +103,18 @@ export class BusMap {
     for (let i = Math.floor(x0 / CELL) - 1; i <= Math.floor(x1 / CELL) + 1; i++)
       for (let j = Math.floor(y0 / CELL) - 1; j <= Math.floor(y1 / CELL) + 1; j++) { const c = this.cells.get(i + "," + j); if (c) seen.push(c); }
     for (const c of seen) stroke(c.path, col.bus, 0.9 * grow);
-    for (const c of seen) stroke(c.busy, col["bus-busy"], 1.5 * grow);
     stroke(trunk, col.road, 1.7 * grow);
     g.setLineDash([4 * px, 4 * px]); stroke(rail, col.rail, 0.9); g.setLineDash([]);
     stroke(metro, col.metro, Math.min(2.4, 1.1 * grow));
-    let head = null;
     if (this.trip) {
       g.setLineDash([1 * px, 6 * px]); for (const p of this.trip.walks) stroke(p, col.ink, 3); g.setLineDash([]);
-      // The line draws itself from the first stop, with the bus at its head.
-      const { rides, long, since } = this.trip, part = still.matches ? 1 : settle((performance.now() - since) / 1400);
-      let left = long * part;
-      for (const pts of rides) {
-        const p = new Path2D();
-        p.moveTo(...pts[0]);
-        for (let i = 1; i < pts.length && left > 0; i++) {
-          const [a, b] = [pts[i - 1], pts[i]], len = Math.hypot(b[0] - a[0], b[1] - a[1]), f = Math.min(1, left / (len || 1));
-          head = [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
-          p.lineTo(...head); left -= len;
-        }
-        stroke(p, col.sheet, 8); stroke(p, col.go, 4.5);
-      }
-      if (part < 1) this.draw(); else head = null;
+      // Trace the actual route once, in travel order.
+      const { rides, long, since } = this.trip;
+      const f = still.matches ? 1 : settle((performance.now() - since) / 950);
+      g.setLineDash([long * f, long]);
+      stroke(rides, col.sheet, 9); stroke(rides, col.go, 5);
+      g.setLineDash([]);
+      if (f < 1) this.draw();
     }
     g.setTransform(d, 0, 0, d, 0, 0);
 
@@ -156,28 +132,31 @@ export class BusMap {
     const F = "system-ui, sans-serif";
     g.textBaseline = "top"; g.textAlign = "left";
     const dot = (x, y, r, fill, ring, rw = 2) => { g.beginPath(); g.arc(x, y, r, 0, 7); g.fillStyle = fill; g.fill(); g.lineWidth = rw; g.strokeStyle = ring; g.stroke(); };
+    // Only dots drawn in this frame are tap targets.
+    const targets = this.targets = [];
     // The journey's stops and ends come first, so nothing else hides their names.
     for (const p of this.pins) {
       const [x, y] = this.screen(p.x, p.y);
+      if (x >= 0 && x <= w && y >= 0 && y <= h) targets.push([p.s, x, y]);
       dot(x, y, p.big ? 6.5 : 3, col.sheet, p.big ? col.ink : col.go, p.big ? 3 : 1.5);
       if (p.big) {
         g.font = `650 13px ${F}`; const tw = g.measureText(p.name).width;
-        const lx = x + 12 + tw > w ? x - 12 - tw : x + 12;
-        if (free(lx, y - 8, tw, 15)) label(p.name, lx, y - 8, g.font, col.ink);
+        const lx = Math.max(4, Math.min(w - tw - 4, x - tw / 2));
+        if (free(lx, y - 28, tw, 15)) label(p.name, lx, y - 28, g.font, col.ink);
       }
     }
-    if (mpp < 9) {
+    if (mpp < (this.trip ? 4 : 9)) {
       const r = mpp < 4 ? 4 : 2.6;
-      const shown = [];
       for (const c of seen) for (const s of c.stops) {
         const [x, y] = this.screen(wx(t.stLon[s]), wy(t.stLat[s]));
-        if (x < -9 || y < -9 || x > w + 9 || y > h + 9) continue;
-        dot(x, y, r, col.sheet, col.stop, 1.5); shown.push([s, x, y]);
+        if (x < 0 || y < 0 || x > w || y > h) continue;
+        dot(x, y, r, col.sheet, col.stop, 1.5);
+        targets.push([s, x, y]);
       }
       if (mpp < 3.2) {
         const names = new Set();
         g.font = `500 11.5px ${F}`;
-        for (const [s, x, y] of shown) {
+        for (const [s, x, y] of targets) {
           if (names.has(t.place[s])) continue;
           const n = t.stopName(s), tw = g.measureText(n).width;
           if (free(x + 7, y - 6, tw, 13)) { label(n, x + 7, y - 6, g.font, col.ink); names.add(t.place[s]); }
@@ -192,8 +171,7 @@ export class BusMap {
       const n = c.name(i), tw = g.measureText(n).width;
       if (free(x - tw / 2, y - 7, tw, 14)) label(n, x - tw / 2, y - 7, g.font, col.mute);
     }
-    if (head) { const [x, y] = this.screen(...head); g.fillStyle = col.ink; g.fillRect(x - 9, y - 9, 18, 18); g.fillStyle = col.next; g.fillRect(x - 6, y - 6, 12, 12); }
-    if (this.me) { const [x, y] = this.screen(...this.me); dot(x, y, 7, col.head, col.sheet, 3); }
+    if (this.me) { const [x, y] = this.screen(...this.me); dot(x, y, 7, col.go, col.sheet, 3); }
   }
 
   /** Draws a dot for every bus on the road, where the timetable puts it. */
@@ -218,10 +196,10 @@ export class BusMap {
   /** Keeps the dots moving: every frame while the day plays, else about as often as they visibly move. */
   beat() {
     clearTimeout(this.next); cancelAnimationFrame(this.frame);
-    if (document.hidden) return;
+    if (!this.w || document.hidden) return;
     this.crowd();
     if (this.playing) this.frame = requestAnimationFrame(() => this.beat());
-    else if (this.now()) this.next = setTimeout(() => this.beat(), still.matches ? 15000 : M / this.k < 6 ? 100 : 1000);
+    else if (!still.matches && this.now()) this.next = setTimeout(() => this.beat(), M / this.k < 6 ? 100 : 1000);
   }
 
   /** Moves the view a step towards where `fit` wants it. */
@@ -243,10 +221,11 @@ export class BusMap {
 
   /** Shows the world box around `pts` in the open part of the map. */
   fit(pts, least = 700) {
-    if (!pts.length || !this.w) return;
+    this.bounds = pts;
+    if (!this.w) return;
     const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
     const a = Math.min(...xs), b = Math.max(...xs), c = Math.min(...ys), d = Math.max(...ys);
-    const k = Math.min(1.2, (this.w - 80) / Math.max(b - a, least), Math.max(60, this.h - this.pad - 70) / Math.max(d - c, least));
+    const k = Math.min(1.2, (this.w - 80) / Math.max(b - a, least), Math.max(60, this.h - 150) / Math.max(d - c, least));
     this.go = { since: still.matches ? -1e9 : performance.now(), from: [this.x, this.y, Math.log(this.k)], to: [(a + b) / 2, (c + d) / 2, Math.log(k)] };
     this.draw();
   }
@@ -254,16 +233,26 @@ export class BusMap {
   /** Draws a journey, or clears it when given nothing. */
   journey(j, from, to) {
     const { t } = this, at = (s) => [wx(t.stLon[s]), wy(t.stLat[s])];
-    this.trip = null; this.pins = [];
-    if (!j) { this.beat(); return this.draw(); }
-    const rides = [], walks = [], pts = [];
-    const pin = (s, big) => { const [x, y] = at(s); pts.push([x, y]); this.pins.push({ x, y, name: t.stopName(s), big }); };
+    this.trip = this.bounds = null; this.pins = [];
+    if (!j) {
+      if (from >= 0) this.fit([at(from)]);
+      this.beat();
+      return this.draw();
+    }
+    const rides = new Path2D(), walks = [], pts = [];
+    let long = 0;
+    const pin = (s, big) => { const [x, y] = at(s); pts.push([x, y]); this.pins.push({ s, x, y, name: t.stopName(s), big }); };
     const walk = (a, b) => { if (a !== b) { const p = new Path2D(); p.moveTo(...at(a)); p.lineTo(...at(b)); walks.push(p); } };
     if (j.walkIn) walk(from, t.sqStop[j.legs[0].on]);
     j.legs.forEach((l, i) => {
       const p = [at(t.sqStop[l.on])];
       for (let q = l.on; q < l.off; q++) this.edge(p, t.sqEdge[q]);
-      rides.push(p);
+      rides.moveTo(...p[0]);
+      for (let n = 1; n < p.length; n++) {
+        const [x, y] = p[n];
+        rides.lineTo(x, y);
+        long += Math.hypot(x - p[n-1][0], y - p[n-1][1]);
+      }
       if (i) walk(t.sqStop[j.legs[i - 1].off], t.sqStop[l.on]);
       pin(t.sqStop[l.on], true);
       for (let q = l.on + 1; q < l.off; q++) pin(t.sqStop[q], false);
@@ -271,7 +260,6 @@ export class BusMap {
     });
     if (j.walkOut) walk(t.sqStop[j.legs.at(-1).off], to);
     this.pins.sort((a, b) => b.big - a.big);
-    const long = rides.reduce((n, p) => n + p.reduce((m, b, i) => m + (i ? Math.hypot(b[0] - p[i - 1][0], b[1] - p[i - 1][1]) : 0), 0), 0);
     this.trip = { rides, walks, long, since: performance.now() };
     this.beat();
     this.fit(pts);
@@ -307,13 +295,12 @@ export class BusMap {
   }
 
   tap(px, py) {
-    if (M / this.k > 9) return this.zoom(2.5, px, py);
-    const { t } = this, [x, y] = this.world(px, py);
-    let best = -1, d = 26 / this.k;
-    for (let s = 0; s < t.stops; s++) {
-      const e = Math.hypot(wx(t.stLon[s]) - x, wy(t.stLat[s]) - y);
+    let best = -1, d = 26;
+    for (const [s, x, y] of this.targets ?? []) {
+      const e = Math.hypot(x - px, y - py);
       if (e < d) { d = e; best = s; }
     }
     if (best >= 0) this.onStop(best);
+    else if (M / this.k >= 9) this.zoom(2.5, px, py);
   }
 }

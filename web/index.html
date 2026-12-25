@@ -1,42 +1,53 @@
 <!doctype html>
 <html lang="en">
-<head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-<title>Bengaluru bus times, offline</title>
-<meta name="description" content="BMTC bus timetable and map for Bengaluru that works without a connection.">
-<meta name="theme-color" content="#0a3d62">
-<link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="icon.svg" type="image/svg+xml">
+<meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
+<title>Luru Bus · Bengaluru BMTC timetable</title>
+<meta name="theme-color" content="#191947">
 <link rel="stylesheet" href="style.css">
-</head>
+<link rel="preload" href="bus.wasm" as="fetch" crossorigin>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg">
 <body>
-<canvas id="map" role="img" aria-label="Map of Bengaluru with bus stops. Every stop can also be found with the search boxes."></canvas>
+<canvas id="map" aria-label="Bengaluru bus map" role="img"></canvas>
 <canvas id="fleet" aria-hidden="true"></canvas>
-<p id="clock" hidden></p>
 <div id="tools">
-  <button id="locate" type="button" aria-label="Start from the stop nearest to me"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
-  <button id="in" type="button" aria-label="Zoom in"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
-  <button id="less" type="button" aria-label="Zoom out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
-  <button id="play" type="button" aria-pressed="false" aria-label="Play the day: watch the buses move"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7z"/><path d="M8 6v12M16 6v12"/></svg></button>
+  <button id="play" aria-pressed="false" aria-label="Play timetable simulation" aria-describedby="clock"><span id="clock"></span> · Simulation</button>
+  <button id="in" aria-label="Zoom in">+</button>
+  <button id="less" aria-label="Zoom out">−</button>
 </div>
 <main id="sheet">
-  <form id="ask" autocomplete="off">
-    <button id="grip" type="button" aria-expanded="true" aria-label="Show more of the map"></button>
+  <div id="ask">
+    <header>luru<span>bus</span>
+      <svg viewBox="0 0 152 60" aria-hidden="true">
+        <path stroke="#969cff" stroke-width="3" d="M2 37h36M16 27h14M9 48h27M66 51h25"/>
+        <path fill="currentColor" d="M36 46V10Q36 5 41 5H132Q139 5 141 13L148 33V46Z"/>
+        <path stroke="#191947" stroke-width="15" stroke-dasharray="14 3" d="M41 19h82"/>
+        <path fill="#191947" d="M123 12h13l6 14h-19zM95 20h14v26H95z"/>
+        <path stroke="#fff" stroke-width="4" d="M36 33h56m20 0h34"/>
+        <path stroke="currentColor" d="M102 17v30"/>
+        <g stroke="#191947" stroke-width="5" fill="white"><circle cx="56" cy="46" r="6"/><circle cx="126" cy="46" r="6"/></g>
+      </svg>
+      <small>Bengaluru · BMTC</small>
+    </header>
     <div class="ends">
-      <label for="from">From</label><input id="from" type="search" placeholder="Stop name or ID" role="combobox" aria-expanded="false" aria-controls="hits" aria-autocomplete="list" enterkeyhint="next">
-      <label for="to">To</label><input id="to" type="search" placeholder="Stop name or ID" role="combobox" aria-expanded="false" aria-controls="hits" aria-autocomplete="list" enterkeyhint="search">
-      <button id="swap" type="button" aria-label="Swap from and to"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4v15M4 15l4 4 4-4M16 20V5M12 9l4-4 4 4"/></svg></button>
+      <label for="from">From</label><input id="from" type="search" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="hits" aria-autocomplete="list" placeholder="Starting stop" enterkeyhint="next">
+      <label for="to">To</label><input id="to" type="search" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="hits" aria-autocomplete="list" placeholder="Destination" enterkeyhint="search">
+      <button id="swap" aria-label="Swap stops"><svg viewBox="0 0 24 24"><path d="M8 4v15M3 14l5 5 5-5M16 20V5M11 10l5-5 5 5"/></svg></button>
     </div>
-    <div class="when">
-      <button id="now" type="button" aria-pressed="true">Now</button>
-      <select id="day" aria-label="Day"></select>
-      <input id="time" type="time" aria-label="Time" required>
-    </div>
-  </form>
+    <nav>
+      <button id="when" aria-label="Change departure time" aria-describedby="departure" popovertarget="picker"><span id="departure"></span></button>
+      <small id="status">Scheduled</small>
+      <button id="grip" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M2 6l7-3 6 3 7-3v15l-7 3-6-3-7 3zM9 3v15m6-12v15"/></svg> Map</button>
+    </nav>
+  </div>
   <ul id="hits" role="listbox" aria-label="Matching stops" hidden></ul>
-  <section id="out" aria-live="polite"><p class="note" id="loading">Unpacking the timetable. This happens once.</p></section>
+  <div id="out" aria-live="polite"><p id="loading">Opening timetable…</p></div>
 </main>
+<div id="picker" popover>
+  <b>Leave at · Bengaluru time</b>
+  <select id="day" aria-label="Day"></select>
+  <input id="time" type="time" aria-label="Time" required>
+  <button id="now">Leave now</button><button id="set">Set time</button>
+</div>
 <script type="module" src="app.js"></script>
-</body>
-</html>

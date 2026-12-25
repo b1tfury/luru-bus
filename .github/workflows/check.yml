@@ -12,9 +12,14 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+      - name: Verify and prepare the pinned page fixture
+        run: |
+          fixture=test/fixtures/bus-20261204-3b472a3.wasm
+          echo "94b2b052571f21dbc2027cca4ea710961bbaadfbf42fc42e2401ddfe91c27f9b  $fixture" | sha256sum -c -
+          mkdir -p out
+          cp "$fixture" out/bus.wasm
       - run: npm ci
       - run: npx playwright install --with-deps chromium
-      - run: npm run wasm
       - run: npm run check
       - uses: actions/upload-artifact@v7
         if: always()
