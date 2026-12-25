@@ -1,0 +1,16 @@
+{
+  "name": "luru-bus",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "wasm": "node tools/get-wasm.mjs",
+    "build": "python3 pipeline/site.py out/bus.wasm web dist",
+    "start": "npm run build && node tools/serve.mjs",
+    "check": "npm run build && node test/ui.mjs"
+  },
+  "devDependencies": {
+    "binaryen": "134.0.0",
+    "esbuild": "0.28.2",
+    "playwright": "1.63.0"
+  }
+}

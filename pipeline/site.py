@@ -2,7 +2,7 @@
 """Writes the folder that gets published: the page, its script as one small file, and the module.
 
 usage: site.py BUS.wasm WEB_DIR OUT_DIR
-Needs esbuild: set ESBUILD to its path, or have it on PATH.
+Needs esbuild: from `npm install`, from ESBUILD, or on PATH.
 """
 import gzip
 import hashlib
@@ -15,7 +15,8 @@ from pathlib import Path
 wasm, web, out = map(Path, sys.argv[1:4])
 shutil.rmtree(out, ignore_errors=True)
 out.mkdir(parents=True)
-esbuild = os.environ.get("ESBUILD", "esbuild")
+near = Path("node_modules/.bin/esbuild")
+esbuild = os.environ.get("ESBUILD") or (str(near) if near.exists() else "esbuild")
 small = [esbuild, "--minify", "--log-level=warning", "--target=es2022"]
 subprocess.run([*small, "--bundle", "--format=esm", web / "app.js", f"--outfile={out / 'app.js'}"], check=True)
 subprocess.run([*small, web / "style.css", f"--outfile={out / 'style.css'}"], check=True)

@@ -26,11 +26,14 @@ The whole app is a download of about 256 KB. After the first visit it needs no n
 - A bus ID, such as `KBS-1K/A/1415`, is the route, the direction (A or B) and the time the trip
   leaves its first stop. The feed does not say which vehicle runs a trip.
 
+To change the page or have a coding agent do it, start with `AGENTS.md`.
+
 ## Build
 
     ./build.sh GTFS_DIR                       # unzipped bmtc.zip; writes dist/
     python3 test/verify.py GTFS_DIR out/bus.wasm
     blood test
+    npm run check
 
 `verify.py` compares every stop time in the app with the feed and runs several hundred searches
 against a plain scan of it.
