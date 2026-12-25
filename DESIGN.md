@@ -31,8 +31,9 @@ Use the variables in [style.css](web/style.css) so both themes work. Keep colour
 | `--pick` | Soft background for the highlighted result or suggestion |
 | System font and `--pad` | 21 px bold result times, 16 px body, 14 px notes. Align rows to the same side padding. |
 
-Below 700 px, give search and results the full screen. Show the map above the timeline
-or expand it with a tap or drag. At 700 px and up, put the map beside the list.
+Below 700 px, show a location preview above search when a fix is available. Give
+results the full screen. Show the chosen route above its timeline. Tap or drag **Map**
+to expand. At 700 px and up, put the map beside the list.
 Use 46 px controls, visible keyboard focus and labels for icons. Respect reduced motion.
 
 ## Before shipping

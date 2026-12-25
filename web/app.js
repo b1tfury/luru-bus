@@ -34,7 +34,7 @@ function shown() {
   const [d, s] = run ? playing() : state.current ? moment() : [state.day, state.at];
   const label = DAYS[d].slice(0, 3) + " " + hm(s);
   if ($("clock").textContent !== label) $("clock").textContent = label;
-  return !run && map.trip ? null : [d, s];
+  return map.preview || (!run && map.trip) ? null : [d, s];
 }
 // Playback is a map preview. Its clock never becomes the departure time.
 function play() {
@@ -52,15 +52,19 @@ const note = (...kids) => el("p", {}, ...kids);
 const title = text => el("h2", {}, text);
 const sheet = () => $("sheet").classList;
 
+function nearest(x, y, lon, lat, grid = 1) {
+  let best = -1, distance = Infinity;
+  for (let i = 0; i < lon.length; i++) {
+    const d = Math.hypot(wx(lon[i] * grid) - x, wy(lat[i] * grid) - y);
+    if (d < distance) { distance = d; best = i; }
+  }
+  return [best, distance];
+}
+
 /** A name that tells apart places that share one: the nearest locality on the map. */
 function near(s) {
-  const x = wx(t.stLon[s]), y = wy(t.stLat[s]);
-  let best = Infinity, name = "";
-  for (let i = 0; i < chart.places; i++) {
-    const d = Math.hypot(wx(chart.pLon[i] * chart.grid) - x, wy(chart.pLat[i] * chart.grid) - y);
-    if (d < best) { best = d; name = chart.name(i); }
-  }
-  return name;
+  const [i] = nearest(wx(t.stLon[s]), wy(t.stLat[s]), chart.pLon, chart.pLat, chart.grid);
+  return chart.name(i);
 }
 
 const plate = (p) => el("span", { className: "plate", textContent: t.routeName(t.paRoute[p]) });
@@ -348,6 +352,7 @@ async function start() {
   const query = typing.value;
   restore(); search();
   wire();
+  locate();
   if (typing === $("from") || typing === $("to")) {
     typing.value = query;
     suggest(typing);
@@ -412,18 +417,32 @@ function wire() {
   document.onvisibilitychange = () => { map.beat(); refresh(); };
   setInterval(refresh, 5000);
 }
-function locate() {
-  const error = () => $("out").prepend(note("No nearby stop found. Type a stop name."));
+// On open, frame the area without changing the search or saving a stop.
+// Only an explicit tap should set From.
+let request = 0;
+function locate(tap) {
+  const id = ++request, button = document.querySelector(".locate");
+  const current = () => id === request && button.isConnected && $("hits").hidden;
+  const error = () => {
+    if (tap && current()) button.textContent = "Location unavailable · Retry";
+  };
   if (!navigator.geolocation) return error();
   navigator.geolocation.getCurrentPosition(({ coords: c }) => {
+    if (!current()) return;
     const x = wx(c.longitude * 1e5), y = wy(c.latitude * 1e5);
 
-    let best = -1, d = Infinity;
-    for (let s = 0; s < t.stops; s++) { const e = Math.hypot(wx(t.stLon[s]) - x, wy(t.stLat[s]) - y); if (e < d) { d = e; best = s; } }
-    if (d > 5000) return error();
+    const [best, d] = nearest(x, y, t.stLon, t.stLat);
+    if (!(d <= 5000 && c.accuracy >= 0 && c.accuracy <= 1500)) return error();
     map.me = [x, y];
-    pick(t.place[best], "from");
-  }, error, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
+    map.accuracy = c.accuracy;
+    if (tap) return pick(t.place[best], "from");
+    if (state.from < 0 && !map.moved) {
+      button.classList.add("here");
+      button.append(" · ±" + Math.ceil(c.accuracy) + " m");
+      map.fit([map.me], Math.max(420, c.accuracy * 2), 48);
+    }
+    map.draw();
+  }, error, { enableHighAccuracy: true, timeout: 15000 });
 }
 
 /** Says when a newer timetable has been downloaded and waits for a tap to use it. */

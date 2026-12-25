@@ -5,6 +5,7 @@ import fs from "node:fs";
 import zlib from "node:zlib";
 import { createRequire } from "node:module";
 import { regressions } from "./regressions.mjs";
+import { locationChecks } from "./location.mjs";
 import { serve } from "../tools/serve.mjs";
 
 const { chromium } = createRequire(import.meta.url)("playwright");
@@ -100,6 +101,7 @@ const site = await serve();
 const jobs = Object.entries(SIZES).flatMap(([n, s]) => ["light", "dark"].map((c) => () => look(n, s, c, site.url)));
 await Promise.all(Array.from({ length: 4 }, async () => { while (jobs.length) await jobs.shift()(); }));
 await regressions(browser, site.url);
+await locationChecks(browser, site.url);
 site.close();
 await Promise.all(["/", "/luru-bus/"].map(offline));
 await browser.close();

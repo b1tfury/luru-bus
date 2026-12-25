@@ -68,7 +68,8 @@ export class BusMap {
     if (!this.cells) this.build();
     this.w = r.width; this.h = r.height; this.d = d;
     for (const c of [this.canvas, this.over]) { c.width = r.width * d; c.height = r.height * d; }
-    if (this.bounds) this.fit(this.bounds);
+    if (this.bounds) this.fit(...this.bounds);
+    this.preview = !document.getElementById("tools").offsetWidth;
     this.draw();
     this.beat();
   }
@@ -171,7 +172,13 @@ export class BusMap {
       const n = c.name(i), tw = g.measureText(n).width;
       if (free(x - tw / 2, y - 7, tw, 14)) label(n, x - tw / 2, y - 7, g.font, col.mute);
     }
-    if (this.me) { const [x, y] = this.screen(...this.me); dot(x, y, 7, col.go, col.sheet, 3); }
+    if (this.me) {
+      const [x, y] = this.screen(...this.me);
+      g.globalAlpha = 0.15;
+      dot(x, y, this.accuracy / mpp, col.go, col.go);
+      g.globalAlpha = 1;
+      dot(x, y, 7, col.go, col.sheet, 3);
+    }
   }
 
   /** Draws a dot for every bus on the road, where the timetable puts it. */
@@ -212,6 +219,8 @@ export class BusMap {
   }
 
   zoom(f, px = this.mid()[0], py = this.mid()[1]) {
+    this.moved = true;
+    this.go = null;
     const [a, b] = this.world(px, py);
     this.k = Math.min(1.6, Math.max(0.0035, this.k * f));
     const [c, d] = this.world(px, py);
@@ -220,12 +229,12 @@ export class BusMap {
   }
 
   /** Shows the world box around `pts` in the open part of the map. */
-  fit(pts, least = 700) {
-    this.bounds = pts;
+  fit(pts, least = 700, pad = 150) {
+    this.bounds = [pts, least, pad];
     if (!this.w) return;
     const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
     const a = Math.min(...xs), b = Math.max(...xs), c = Math.min(...ys), d = Math.max(...ys);
-    const k = Math.min(1.2, (this.w - 80) / Math.max(b - a, least), Math.max(60, this.h - 150) / Math.max(d - c, least));
+    const k = Math.min(1.2, (this.w - 80) / Math.max(b - a, least), Math.max(60, this.h - pad) / Math.max(d - c, least));
     this.go = { since: still.matches ? -1e9 : performance.now(), from: [this.x, this.y, Math.log(this.k)], to: [(a + b) / 2, (c + d) / 2, Math.log(k)] };
     this.draw();
   }
@@ -269,7 +278,7 @@ export class BusMap {
     const el = this.canvas, on = new Map();
     let moved = 0, gap = 0;
     const where = (e) => { const r = el.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
-    el.addEventListener("pointerdown", (e) => { this.go = null; el.setPointerCapture(e.pointerId); on.set(e.pointerId, where(e)); if (on.size === 1) moved = 0; gap = 0; });
+    el.addEventListener("pointerdown", (e) => { this.moved = true; this.go = null; el.setPointerCapture(e.pointerId); on.set(e.pointerId, where(e)); if (on.size === 1) moved = 0; gap = 0; });
     el.addEventListener("pointermove", (e) => {
       const was = on.get(e.pointerId);
       if (!was) return;
@@ -289,7 +298,7 @@ export class BusMap {
     el.addEventListener("pointerup", up);
     el.addEventListener("pointercancel", up);
     el.addEventListener("wheel", (e) => {
-      e.preventDefault(); this.go = null;
+      e.preventDefault();
       // A pinch on a laptop's touchpad arrives as a wheel with ctrl held, in small steps.
       this.zoom(Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : e.ctrlKey ? 0.01 : 0.0016)), ...where(e)); }, { passive: false });
   }

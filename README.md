@@ -1,6 +1,6 @@
 # luru-bus
 
-Live at <https://b1tfury.github.io/luru-bus/>.
+Live at <https://lurubus.in/>.
 
 Bengaluru bus times that work without a connection. Pick two stops, a day and a time, and it
 lists the next BMTC buses, with changes where they help, on a map of the city.
@@ -8,6 +8,17 @@ lists the next BMTC buses, with changes where they help, on a map of the city.
 The engine is written in [Blood](https://github.com/anomalyco/blood) and compiled to WebAssembly.
 One 0.27 MB file, `bus.wasm`, holds the engine, 9,979 stops, 5,005 routes, 67,343 trips and the map.
 The whole app is a download of about 256 KB. After the first visit it needs no network.
+
+## Location
+
+On opening, the app asks the browser for a fresh, high-accuracy location. Use HTTPS or
+localhost. The browser decides whether to prompt again. The circle shows the reported
+accuracy. Tap **Use my location** to set the nearest stop as From.
+
+If location is blocked, too imprecise or outside the bus network, the map starts in
+central Bengaluru. On a phone, tap **Map** to see it. Shared trips keep their own view.
+Search works without location. Coordinates stay in memory on the device. As with a
+typed search, picking a stop puts its ID in the link and recent stops.
 
 ## What the times mean
 
