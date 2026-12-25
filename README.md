@@ -20,6 +20,17 @@ central Bengaluru. On a phone, tap **Map** to see it. Shared trips keep their ow
 Search works without location. Coordinates stay in memory on the device. As with a
 typed search, picking a stop puts its ID in the link and recent stops.
 
+With accuracy of 100 m or better, the preview shows the nearest stop. When the stop
+is beyond the accuracy radius and within 2 km, it shows the direct distance and a
+rough walking time offline. The estimate allows 30% for detours at 1.2 m/s. It
+doesn't change departure times or check whether you can reach the bus in time.
+
+The map groups overlapping bus paths for orientation. It has no footway or crossing
+network. **Walk with Google Maps** opens external directions only when tapped and
+may need a connection. The link includes only the destination coordinates. Google
+Maps determines the starting point. Check the first stop in a selected trip for the
+exact boarding point, since a stop name can cover both sides of the road.
+
 ## What the times mean
 
 - These are timetable times, not live ones.

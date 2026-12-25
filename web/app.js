@@ -1,5 +1,5 @@
 import { open } from "./engine.js";
-import { BusMap, wx, wy } from "./map.js";
+import { createMap, M, wx, wy } from "./map.js";
 
 // The build makes one file of these modules, and the worker below runs that same file.
 const PAGE = typeof document !== "undefined";
@@ -43,7 +43,7 @@ function play() {
   $("play").setAttribute("aria-pressed", !!run);
   map.beat();
 }
-const hm = (s) => { const x = ((Math.floor(s / 60) % 1440) + 1440) % 1440; return String(Math.floor(x / 60)).padStart(2, "0") + ":" + String(x % 60).padStart(2, "0"); };
+const hm = s => new Date(s * 1000).toISOString().slice(11, 16);
 const time = (s) => el("time", {}, hm(s), s >= 86400 ? el("small", {}, " +1d") : "");
 const mins = (s) => Math.max(1, Math.round(s / 60)) + " min";
 const name = s => t.stopName(s).replace("(", " (");
@@ -87,14 +87,25 @@ function busId(p, trip) {
   return `${t.routeName(r)}/${dir ? "B" : "A"}/${hm(start * 60).replace(":", "")}${same ? String.fromCharCode(97 + same) : ""}`;
 }
 
+const link = (url, label) => el("a", {href:"https://" + url, target:"_blank", rel:"noreferrer"}, label);
 function about() {
-  const link = (url, label) => el("a", {href:"https://" + url}, label);
   const d = String(t.date);
   return el("details", {}, el("summary", {}, "Timetable & credits"),
     note("BMTC timetable · " + d.replace(/(....)(..)(..)/, "$1-$2-$3") +
       ". Later stops are estimates. Public holidays are not marked. Map dots simulate scheduled buses, not live locations."),
     note(link("github.com/Vonter/bmtc-gtfs","bmtc-gtfs"), " · © ", link("www.openstreetmap.org/copyright","OpenStreetMap contributors"), " · ",
       link("overturemaps.org/","Overture Maps Foundation"), " · ", link("opendatacommons.org/licenses/odbl/1-0/","ODbL"), ". Not an official BMTC app."));
+}
+// Estimate access to the physical stop, even when the board groups both directions.
+// Use the planner's detour and speed assumptions (src/index.blood). Only an
+// explicit click opens directions, with the stop as the sole coordinate.
+function walk(s, prefix = "") {
+  const lat = t.stLat[s], lon = t.stLon[s];
+  const m = map.me && M * Math.hypot(wx(lon) - map.me[0], wy(lat) - map.me[1]);
+  const estimate = map.accuracy <= 100 && m > map.accuracy && m <= 2000;
+  return el("small", {}, el("b", {}, prefix, name(s)),
+    ...(estimate ? [el("br"), Math.round(m) + " m direct · ~" + mins(m * 1.3 / 1.2) + " walk from you"] : []),
+    link("www.google.com/maps/dir/?api=1&travelmode=walking&destination=" + lat / 1e5 + "%2C" + lon / 1e5, "Walk with Google Maps ↗"));
 }
 function show(...nodes) {
   $("out").replaceChildren(...(fresh ? [fresh] : []),
@@ -210,7 +221,9 @@ function detail(j, back) {
     }
     const base = l.dep - t.cum[l.on], list = el("ol", { className: "stops" });
     for (let q = l.on; q <= l.off; q++) {
-      list.append(el("li", { className: q === l.on || q === l.off ? "key" : "" }, time(base + t.cum[q]), el("span", { textContent: t.stopName(t.sqStop[q]) })));
+      const s = t.sqStop[q];
+      list.append(el("li", { className: q === l.on || q === l.off ? "key" : "" },
+        time(base + t.cum[q]), !i && q === l.on ? walk(s) : t.stopName(s)));
     }
     const start = t.sqStop[t.paSeq[l.pattern]];
     out.push(el("section", { className: "leg" },
@@ -225,10 +238,12 @@ function detail(j, back) {
 
 function showBoard(place) {
   const rows = engine.board(place, state.day, state.at);
-  map.journey(null, place);
+  const nearby = t.place[map.closest] === place;
+  map.journey(null, nearby ? map.closest : place);
   const codes = [];
   for (let s = 0; s < t.stops; s++) if (t.place[s] === place) codes.push(t.stopId(s));
   show(title("Departures · " + name(place)), el("small", {}, "Stop ID " + codes.join(", ")),
+    ...(nearby ? [walk(map.closest)] : []),
     ...(state.from === place ? [] : [button("choose", () => pick(place, "from"), "From here"), button("choose", () => pick(place, "to"), "To here")]),
     ...(rows.length ? [] : [note("No buses in the next 24 hours.")]),
     ...rows.map((r, i) => {
@@ -341,11 +356,11 @@ async function start() {
     recent = (localStorage.luruStops || "").split(",").slice(0, 4).filter(Boolean)
       .map(t.stopById).filter(s => s >= 0).map(s => t.place[s]);
   } catch {}
-  map = new BusMap($("map"), engine, { onStop: s => {
+  map = createMap($("map"), engine, s => {
     expand();
     if (state.from < 0) pick(t.place[s], "from");
     else search(t.place[s]);
-  }});
+  });
   chart = map.c;
   map.now = shown;
   const typing = document.activeElement;
@@ -435,11 +450,13 @@ function locate(tap) {
     if (!(d <= 5000 && c.accuracy >= 0 && c.accuracy <= 1500)) return error();
     map.me = [x, y];
     map.accuracy = c.accuracy;
+    map.closest = best;
     if (tap) return pick(t.place[best], "from");
     if (state.from < 0 && !map.moved) {
       button.classList.add("here");
       button.append(" · ±" + Math.ceil(c.accuracy) + " m");
-      map.fit([map.me], Math.max(420, c.accuracy * 2), 48);
+      if (c.accuracy <= 100) button.after(walk(best, "Nearest stop · "));
+      map.fit([map.me], Math.max(420, c.accuracy * 2, d * 2), 48);
     }
     map.draw();
   }, error, { enableHighAccuracy: true, timeout: 15000 });

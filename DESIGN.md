@@ -7,6 +7,7 @@ or [the results code](web/app.js).
 | When the rider wants to… | Use | Show first |
 | --- | --- | --- |
 | Find a stop | `.ends`, `#hits` | From and To, with swap. Use locality and stop ID to distinguish similar names. |
+| Walk to a bus | `walk()` | Show the nearest stop first. Once a bus is chosen, use its exact boarding point. Label direct distance and estimated walking time separately. |
 | See what leaves here | `showBoard()` | With only From filled, show departures, route numbers and destinations. Keep **Near me** available. |
 | Compare trips | `row()`, `.bus` | Leave time → arrival, duration, then route and walk or change instructions. Highlight the first choice with `.next`. |
 | Follow a trip | `detail()`, `.stops` | Match the map to the chosen bus. List stops in order. **All buses** returns focus to the row. |
@@ -35,6 +36,13 @@ Below 700 px, show a location preview above search when a fix is available. Give
 results the full screen. Show the chosen route above its timeline. Tap or drag **Map**
 to expand. At 700 px and up, put the map beside the list.
 Use 46 px controls, visible keyboard focus and labels for icons. Respect reduced motion.
+
+## Map at each zoom
+
+- **City** · Keep local links faint. Give busy corridors one outlined line per pair of places. Use `--road` for edges and `--bus` for the centre.
+- **Neighbourhood** · Show stop rings before names. Put a name above or below a stop where it clears markers, controls and other names. Hide simulated dots that cover them.
+- **Trip** · Draw the selected shape in `--go`. Give boarding and alighting points first choice of label position. Keep their coordinates fixed.
+- **Nearby** · Fade large accuracy circles as you zoom in. Only suggest the nearest stop automatically with accuracy of 100 m or better. Keep street directions an explicit external action.
 
 ## Before shipping
 

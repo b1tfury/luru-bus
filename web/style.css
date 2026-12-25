@@ -2,13 +2,13 @@
   color-scheme:light dark;
   --night:#191947; --sun:#ffce46;
   --sheet:#fff; --ink:#191947; --mute:#59617a; --line:#e3e5ef; --pick:#eeeeff; --go:#503de4;
-  --land:#f6f5ed; --park:#cce6cc; --water:#a5d6ed; --road:#c3bdaf; --rail:#91909e; --metro:#a290bb; --bus:#dedbd4; --dot:#4438aa; --stop:#545074;
+  --land:#edeee9; --park:#cce6cc; --water:#a5d6ed; --road:#cfd2d2; --rail:#91909e; --metro:#a290bb; --bus:#fff; --dot:#4438aa; --stop:#545074;
   --pad:clamp(14px,5vw,24px);
 }
 @media(prefers-color-scheme:dark) {
   :root {
     --sheet:#121226; --ink:#faf9ff; --mute:#b2b4ce; --line:#2b2b46; --pick:#29294e; --go:#b6adff;
-    --land:#1c2032; --park:#243d39; --water:#24466b; --road:#616073; --rail:#777487; --metro:#947fb7; --bus:#37394e; --dot:var(--sun); --stop:#c4c4ff;
+    --land:#181d30; --park:#243d39; --water:#24466b; --road:#2e354b; --rail:#777487; --metro:#947fb7; --bus:#47536e; --dot:var(--sun); --stop:#c4c4ff;
   }
 }
 * { box-sizing:border-box }
@@ -22,6 +22,7 @@ svg { width:21px; vertical-align:middle }
 button svg { fill:none; stroke:currentColor; stroke-width:1.9; stroke-linejoin:round; stroke-linecap:round }
 small,p,summary { font-size:14px; font-weight:400; color:var(--mute) }
 small { display:block }
+small a { display:block; padding:13px 0 }
 a { color:var(--go) }
 
 canvas { position:fixed; right:0; width:0; height:100%; touch-action:none }
@@ -94,10 +95,13 @@ strong,.leg header { display:flex; flex-wrap:wrap; align-items:center; gap:6px; 
 .stops li:before,.stops li:not(:last-child):after { content:""; position:absolute; top:7px; left:56px; border-radius:8px; background:var(--go); width:10px; height:10px }
 .stops li:not(:last-child):after { left:60px; height:100%; width:2px }
 .key { font-weight:700 }
+.key small { color:inherit }
+.key b { font-size:16px }
 .stops time { color:inherit; font:inherit }
 
 @media(max-width:699px) {
   body:has(.low,#sheet[style*="top:"]) canvas { width:100% }
+  body:has(.low) canvas { height:calc(100% - 56px) }
   body:has(.low) #tools { display:grid }
   /* On a phone, preview a location or a trip above the sheet. */
   #sheet:has(.leg,.here),#sheet.low { border-radius:18px 18px 0 0 }
