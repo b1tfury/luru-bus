@@ -28,7 +28,7 @@ struct Ride { trip: u64, start: i32 }
 /// The timetable, its look-up tables and the day asked about (0 is Monday).
 pub struct Query { a: view [i32], ix: view [i32], l: bus.layout.Layout, t: bus.index.Tables, day: u32 }
 
-fn runs(mask: i32, day: u32) -> bool { ((mask.to_u32() >> (day % 7)) & 1) == 1 }
+pub fn runs(mask: i32, day: u32) -> bool { ((mask.to_u32() >> (day % 7)) & 1) == 1 }
 
 /// The first trip of pattern `p` that starts at or after `from`, in seconds.
 fn Query.next_trip(q: Query, p: u64, from: i32) -> Option<Ride> {

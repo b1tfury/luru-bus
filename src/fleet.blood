@@ -1,0 +1,73 @@
+/// Where every bus is at one moment, if each keeps to the timetable. The page draws these as
+/// dots, so the moving map needs no data of its own.
+namespace bus.fleet
+
+const DAY: i32 = 864_000
+
+/// Writes latitude and longitude for each bus on the road, and returns how many there are.
+/// `at` is in tenths of a second after midnight, so that motion is smooth close up.
+pub fn places(a: [i32], ix: [i32], day: u32, at: i32, mut out: [i32]) -> u32 {
+    let l = bus.layout.of(a)
+    let t = bus.index.of(l, ix)
+    let n: u64 = 0
+    for p in 0..l.patterns {
+        let lo = a[l.pa_seq + p].to_u64()
+        let hi = a[l.pa_seq + p + 1].to_u64() - 1
+        let took = ix[t.cum + hi] * 10
+        for r in a[l.pa_trip + p].to_u64()..a[l.pa_trip + p + 1].to_u64() {
+            for k in 0..3u32 {
+                let gone = at - a[l.tr_start + r] * 600 - (k.to_i32() - 1) * DAY
+                if gone < 0 || gone >= took || !bus.plan.runs(a[l.tr_mask + r], day + 6 + k) { continue }
+                if n * 2 + 2 > out.len() { return n.to_u32() }
+                // The last stop it has left.
+                let i = lo
+                let j = hi
+                while j - i > 1 {
+                    let m = (i + j) / 2
+                    if ix[t.cum + m] * 10 <= gone { i = m } else { j = m }
+                }
+                let hop = (ix[t.cum + i + 1] - ix[t.cum + i]) * 10
+                let part = if hop > 0 { (gone - ix[t.cum + i] * 10).to_f64() / hop.to_f64() } else { 0.0 }
+                let spot = along(a, l, a[l.sq_edge + i].to_u64(), part)
+                out[n * 2] = spot.0
+                out[n * 2 + 1] = spot.1
+                n += 1
+            }
+        }
+    }
+    n.to_u32()
+}
+
+/// Corner `i` of edge `e`: its first stop, its bends, then its last stop.
+fn corner(a: [i32], l: bus.layout.Layout, e: u64, i: u64, count: u64) -> (i32, i32) {
+    if i == 0 || i > count {
+        let s = a[(if i == 0 { l.ed_from } else { l.ed_to }) + e].to_u64()
+        return (a[l.st_lat + s], a[l.st_lon + s])
+    }
+    let q = a[l.ed_at + e].to_u64() + i - 1
+    (a[l.pt_lat + q] * l.grid.to_i32(), a[l.pt_lon + q] * l.grid.to_i32())
+}
+
+fn apart(p: (i32, i32), q: (i32, i32)) -> f64 {
+    let y = (p.0 - q.0).to_f64()
+    let x = (p.1 - q.1).to_f64()
+    std.f64.sqrt(x * x + y * y)
+}
+
+/// The place a share `part` of the way along edge `e`.
+fn along(a: [i32], l: bus.layout.Layout, e: u64, part: f64) -> (i32, i32) {
+    let count = (a[l.ed_at + e + 1] - a[l.ed_at + e]).to_u64()
+    let left: f64 = 0.0
+    for i in 0..count + 1 { left += apart(corner(a, l, e, i, count), corner(a, l, e, i + 1, count)) }
+    left = left * part
+    for i in 0..count + 1 {
+        let p = corner(a, l, e, i, count)
+        let q = corner(a, l, e, i + 1, count)
+        let d = apart(p, q)
+        if left <= d && d > 0.0 {
+            return (p.0 + ((q.0 - p.0).to_f64() * left / d).to_i32(), p.1 + ((q.1 - p.1).to_f64() * left / d).to_i32())
+        }
+        left -= d
+    }
+    corner(a, l, e, count + 1, count)
+}

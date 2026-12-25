@@ -4,6 +4,7 @@
 usage: build_arena.py GTFS_DIR OUT.bin
 The layout is documented in src/layout.blood; the two must change together.
 """
+import math
 import os
 import sys
 from collections import defaultdict
@@ -12,12 +13,13 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-MAGIC, VERSION = 0x424C5242, 2
+MAGIC, VERSION = 0x424C5242, 3
 TOL_M = float(os.environ.get("TOL", 35))          # Douglas-Peucker tolerance for road geometry between stops
 Q = int(os.environ.get('GRID', 30))                 # geometry grid: 3e-4 degrees, about 33 m
 SNAP_M = float(os.environ.get("SNAP", 45))   # a new bend this close to an old one becomes the old one
-STEP_S = 5            # running times are kept in steps of 5 seconds
-DRIFT_S = 27          # and a trip's time at any stop stays this close to the feed's
+STEP_S = int(os.environ.get("STEP", 10))    # running times differ from the guess by steps of this; DT_STEP in src/pack.blood
+SLOP_S = int(os.environ.get("SLOP", 5))    # a hop's usual time this close to the guess becomes the guess
+DRIFT_S = int(os.environ.get("DRIFT", 29))  # and a trip's time at any stop stays this close to the feed's
 CLASSES = ["Ordinary", "Ordinary Express", "Vajra", "Vayu Vajra", "Express Vistara", "Vajra Vistara"]
 
 
@@ -110,21 +112,56 @@ def main(src, out):
     for k in keys:
         for h, d in zip(zip(k[2], k[2][1:]), k[3]):
             hops[h].append(int(d))
-    usual = {h: STEP_S * round(sorted(v)[len(v) // 2] / STEP_S) for h, v in hops.items()}
+    usual, guess = {h: sorted(v)[len(v) // 2] for h, v in hops.items()}, {}
     worst = 0
 
+    def step(want, base):
+        """The time closest to `want` that is a whole number of steps from `base`."""
+        return base + STEP_S * max(-(base // STEP_S), round((want - base) / STEP_S))
+
     def steady(seq, dts):
-        """Running times made of usual ones, corrected where the trip would drift from the feed."""
+        """Usual running times, with as few corrections as keep the trip near the feed's times.
+
+        `gap` is how far the usual times alone run ahead of the feed at each stop. A correction
+        shifts the rest of the trip, so each one is chosen to last for as many stops as it can.
+        """
         nonlocal worst
-        out, off = [], 0
-        for h, d in zip(zip(seq, seq[1:]), dts):
-            v = usual[h]
-            if abs(off + v - d) > DRIFT_S:
-                v = max(0, STEP_S * round((d - off) / STEP_S))
-            off += v - int(d)
-            worst = max(worst, abs(off))
-            out.append(v)
+        base = []
+        for h in zip(seq, seq[1:]):
+            g = guess[h]
+            base.append(g if abs(usual[h] - g) <= SLOP_S else step(usual[h], g))
+        gap = np.cumsum(np.array(base) - np.array(dts)).tolist()
+        out, shift, i = list(base), 0, 0
+        while i < len(base):
+            if abs(gap[i] + shift) <= DRIFT_S:
+                i += 1
+                continue
+            # Shifts that suit stop i, narrowed by the stops after it for as long as any is left.
+            least = shift - STEP_S * (base[i] // STEP_S)
+            fits = [c for c in range(shift - STEP_S * 1000, shift + STEP_S * 1000, STEP_S) if c >= least and abs(gap[i] + c) <= DRIFT_S]
+            if not fits:
+                fits = [least]
+            k = i + 1
+            while k < len(base):
+                left = [c for c in fits if abs(gap[k] + c) <= DRIFT_S]
+                if not left:
+                    break
+                fits, k = left, k + 1
+            c = min(fits, key=lambda c: abs(c - shift))
+            out[i] += c - shift
+            shift = c
+            i += 1
+        worst = max(worst, int(np.abs(np.cumsum(np.array(out) - np.array(dts))).max(initial=0)))
         return out
+
+    def hop_guess(a, b, bends):
+        """The running time src/pack.blood expects from the length of an edge: about 22 km/h."""
+        at = [(used.la.values[a] // Q, used.lo.values[a] // Q), *bends, (used.la.values[b] // Q, used.lo.values[b] // Q)]
+        m = 0.0
+        for p, q in zip(at, at[1:]):
+            y, x = float((q[0] - p[0]) * Q) * 1.106, float((q[1] - p[1]) * Q) * 1.084
+            m += math.sqrt(x * x + y * y)
+        return int(m) * 1642 // 50_000 * 5
 
     # road geometry for each stop-to-stop edge, cut from the trip's shape
     sh = pd.read_csv(src / "shapes.txt", dtype={"shape_id": str})
@@ -153,13 +190,12 @@ def main(src, out):
     sq_stop, sq_edge, sq_dt, p_off, t_off, tr_mask, tr_start = [], [], [], [0], [0], [], []
     for k in keys:
         _, _, seq, dts = k
-        dts = steady(seq, dts)
         shp, b, e = rep[k]
         rb, re_ = srange[shp]
         for i, s in enumerate(seq):
             sq_stop.append(s)
             if i + 1 == len(seq):
-                sq_edge.append(-1); sq_dt.append(0)
+                sq_edge.append(-1)
                 break
             n = seq[i + 1]
             x = edges.get((s, n))
@@ -179,7 +215,9 @@ def main(src, out):
                     if p not in g[-1:]:
                         g.append(p)
                 geo.append(g)
-            sq_edge.append(x); sq_dt.append(int(dts[i]))
+                guess[s, n] = hop_guess(s, n, g)
+            sq_edge.append(x)
+        sq_dt += [int(v) for v in steady(seq, dts)] + [0]
         p_off.append(len(sq_stop))
         for m_, s_ in sorted(pats[k], key=lambda v: (-v[0], v[1])):
             tr_mask.append(m_); tr_start.append(s_)

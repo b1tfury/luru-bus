@@ -44,6 +44,8 @@ export async function open(bytes, saved) {
     ix = hold(ixn * 4);
     x.bus_index(a, an, ix, ixn);
   }
+  const CROWD = 12000;
+  let crowd;
   const outN = 24 * 60, out = hold(outN * 4), text = hold(256);
 
   // Copies the columns out, because a view dies when the module's memory grows.
@@ -87,6 +89,12 @@ export async function open(bytes, saved) {
           }),
         };
       });
+    },
+    /** Latitude and longitude of every bus on the road at a moment, by the timetable. */
+    fleet(day, at) {
+      crowd ??= hold(CROWD * 8);
+      const n = x.bus_fleet(a, an, ix, ixn, day, Math.round(at * 10), crowd, CROWD * 2) >>> 0;
+      return words(crowd, n * 2);
     },
     board(place, day, at) {
       const n = x.bus_board(a, an, ix, ixn, place, day, at, out, 200) >>> 0, w = take(n * 4);

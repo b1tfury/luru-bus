@@ -37,3 +37,7 @@ pub fn plan(a: [i32], ix: [i32], from: u32, to: u32, day: u32, at: i32, mut out:
 pub fn board(a: [i32], ix: [i32], place: u32, day: u32, at: i32, mut out: [i32]) -> u32 {
     bus.plan.board(a, ix, place.to_u64(), day, at, mut out)
 }
+
+/// Every bus on the road at a moment: latitude and longitude for each.
+@export("bus_fleet")
+pub fn fleet(a: [i32], ix: [i32], day: u32, at: i32, mut out: [i32]) -> u32 { bus.fleet.places(a, ix, day, at, mut out) }

@@ -3,7 +3,7 @@
   color-scheme: light dark;
   --land: #f4f1ea; --water: #a9cfe6; --park: #cfe3bd; --road: #c9b994; --rail: #9b968c; --metro: #8a4fa3; --bus: #ddd5c6; --bus-busy: #c3b8a3;
   --head: #0a3d62; --head-ink: #ffffff; --head-mute: #b9d2e3; --field: #ffffff; --field-ink: #10222f; --field-mute: #586a77; --key: #145582;
-  --sheet: #ffffff; --ink: #10222f; --mute: #51626f; --line: #dbe2e7; --pick: #e8eff4; --go: #c4321c; --link: #0a5a94; --stop: #52707f;
+  --sheet: #ffffff; --ink: #10222f; --mute: #51626f; --line: #dbe2e7; --pick: #e8eff4; --go: #c4321c; --link: #0a5a94; --stop: #52707f; --dot: #0a3d62;
   --next: #ffd02e; --next-ink: #10222f; --plate: #10222f; --plate-ink: #ffd02e; --ac: #b3261e;
   --side: 0px;
 }
@@ -11,7 +11,7 @@
   :root {
     --land: #17212a; --water: #1d4460; --park: #22392b; --road: #6d6552; --rail: #66717a; --metro: #a873c0; --bus: #2c3944; --bus-busy: #43525e;
     --head: #0a3d62; --field: #0b2436; --field-ink: #ffffff; --field-mute: #a3bccd;
-    --sheet: #0f171e; --ink: #edf3f7; --mute: #a5b5c1; --line: #26343f; --pick: #1c2a35; --go: #ff7a5c; --link: #7cc0f2; --stop: #9fb6c4;
+    --sheet: #0f171e; --ink: #edf3f7; --mute: #a5b5c1; --line: #26343f; --pick: #1c2a35; --go: #ff7a5c; --link: #7cc0f2; --stop: #9fb6c4; --dot: #ffd02e;
     --plate: #000000; --ac: #ff8a80;
   }
 }
@@ -24,9 +24,15 @@ button { cursor: pointer; }
 #out :focus-visible { outline-color: var(--link); outline-offset: -3px; }
 svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; display: block; }
 
-#map { position: fixed; inset: 0 0 0 var(--side); width: calc(100% - var(--side)); height: 100%; touch-action: none; }
+#map, #fleet { position: fixed; inset: 0 0 0 var(--side); width: calc(100% - var(--side)); height: 100%; touch-action: none; }
+#fleet { pointer-events: none; }
+#clock { position: fixed; left: calc(var(--side) + 12px + env(safe-area-inset-left)); top: calc(12px + env(safe-area-inset-top)); margin: 0; padding: 8px 14px; border-radius: 10px; background: var(--next); color: var(--next-ink); font-size: 22px; font-weight: 700; line-height: 30px; font-variant-numeric: tabular-nums; }
+#clock small { display: block; font-size: 13px; font-weight: 600; line-height: 16px; }
 #tools { position: fixed; right: calc(12px + env(safe-area-inset-right)); top: calc(12px + env(safe-area-inset-top)); display: grid; gap: 8px; }
 #tools button { width: 46px; height: 46px; display: grid; place-items: center; border: 0; border-radius: 10px; background: var(--head); color: var(--head-ink); }
+
+#play[aria-pressed=false] path + path, #play[aria-pressed=true] path:first-child { display: none; }
+#play[aria-pressed=true] { background: var(--next); color: var(--next-ink); }
 
 /* Phones held upright: a sheet over the lower part of the map. */
 #sheet { position: fixed; inset: auto 0 0 0; height: 64dvh; display: flex; flex-direction: column; background: var(--sheet); border-radius: 16px 16px 0 0; overflow: hidden; transition: height .2s; }

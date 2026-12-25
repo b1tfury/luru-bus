@@ -5,7 +5,7 @@
 namespace bus.layout
 
 pub const MAGIC: i32 = 0x424C5242
-pub const VERSION: i32 = 2
+pub const VERSION: i32 = 3
 pub const HEADER: u64 = 32
 
 @derive(Copy)

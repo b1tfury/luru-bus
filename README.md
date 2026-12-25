@@ -6,17 +6,18 @@ Bengaluru bus times that work without a connection. Pick two stops, a day and a 
 lists the next BMTC buses, with changes where they help, on a map of the city.
 
 The engine is written in [Blood](https://github.com/anomalyco/blood) and compiled to WebAssembly.
-One 0.29 MB file, `bus.wasm`, holds the engine, 9,979 stops, 5,005 routes, 67,343 trips and the map.
-The whole app is a download of about 263 KB. After the first visit it needs no network.
+One 0.27 MB file, `bus.wasm`, holds the engine, 9,979 stops, 5,005 routes, 67,343 trips and the map.
+The whole app is a download of about 256 KB. After the first visit it needs no network.
 
 ## What the times mean
 
 - These are timetable times, not live ones.
 - The time a bus leaves its first stop is the published one, to the minute.
 - Times at later stops are BMTC's own estimates at a steady speed. The app keeps them within
-  30 seconds of the feed, 7.5 seconds on average. Traffic is not in them.
+  30 seconds of the feed, 12 seconds on average. Traffic is not in them.
 - The feed has no holiday calendar, so holidays show the normal timetable.
 - Drawn routes stay within about 80 m of the feed's lines.
+- The moving dots are buses where the timetable puts them at that moment, not live positions.
 
 ## IDs
 
@@ -46,7 +47,8 @@ and then `pipeline/build_map.py` (these need pyarrow and shapely).
 | --- | --- |
 | `pipeline/build_arena.py` | Turns the feed into flat columns, described in `src/layout.blood` |
 | `src/codec.blood`, `src/pack.blood`, `src/chart.blood` | Pack and unpack the timetable and the map |
-| `src/index.blood`, `src/plan.blood`, `src/find.blood` | Look-up tables, journeys, stop search |
+| `src/index.blood`, `src/plan.blood`, `src/find.blood`, `src/fleet.blood` | Look-up tables, journeys, stop search, where every bus is |
+| `pipeline/lean.py` | Trims the engine for the browser build |
 | `web/` | The page, its canvas map and the service worker |
 
 ## Data

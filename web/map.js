@@ -5,10 +5,17 @@ export const wx = (lon) => lon * SQUEEZE, wy = (lat) => -lat;
 
 const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const CELL = 8000;
+// The unpacking worker loads this file too, and has no matchMedia.
+const still = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)");
+/** The way a spring without bounce settles: quick at first, then gently into place. */
+const settle = (t) => (t >= 1 ? 1 : 1 - (1 + 7 * t) * Math.exp(-7 * t));
 
 export class BusMap {
   constructor(canvas, engine, { onStop }) {
-    Object.assign(this, { canvas, t: engine.t, c: engine.chart(), onStop, trip: null, pins: [], me: null });
+    Object.assign(this, { canvas, t: engine.t, c: engine.chart(), onStop, trip: null, pins: [], me: null, now: () => null, playing: false });
+    this.over = document.getElementById("fleet");
+    this.gf = this.over.getContext("2d");
+    this.engine = engine;
     this.g = canvas.getContext("2d");
     this.x = wx(7759500); this.y = wy(1297300); this.k = 0.02; this.pad = 0;
     this.build();
@@ -61,15 +68,15 @@ export class BusMap {
     for (const { stops } of this.cells.values()) stops.sort((a, b) => t.weight[t.place[b]] - t.weight[t.place[a]]);
   }
 
-  edge(path, e, start) {
-    const { t } = this, a = t.edFrom[e], b = t.edTo[e];
-    if (start) path.moveTo(wx(t.stLon[a]), wy(t.stLat[a]));
-    for (let i = t.edAt[e]; i < t.edAt[e + 1]; i++) path.lineTo(wx(t.ptLon[i] * t.grid), wy(t.ptLat[i] * t.grid));
-    path.lineTo(wx(t.stLon[b]), wy(t.stLat[b]));
+  /** Adds the bends of an edge and its last stop to a list of points. */
+  edge(pts, e) {
+    const { t } = this, b = t.edTo[e];
+    for (let i = t.edAt[e]; i < t.edAt[e + 1]; i++) pts.push([wx(t.ptLon[i] * t.grid), wy(t.ptLat[i] * t.grid)]);
+    pts.push([wx(t.stLon[b]), wy(t.stLat[b])]);
   }
 
   theme() {
-    this.col = Object.fromEntries(["land", "water", "park", "road", "rail", "metro", "bus", "bus-busy", "ink", "mute", "sheet", "go", "stop", "head"].map((n) => [n, css("--" + n)]));
+    this.col = Object.fromEntries(["land", "water", "park", "road", "rail", "metro", "bus", "bus-busy", "ink", "mute", "sheet", "go", "stop", "head", "next", "dot"].map((n) => [n, css("--" + n)]));
     this.draw();
   }
 
@@ -77,7 +84,7 @@ export class BusMap {
     const r = this.canvas.getBoundingClientRect(), d = Math.min(devicePixelRatio || 1, 2.5);
     if (!r.width) return;
     this.w = r.width; this.h = r.height; this.d = d;
-    this.canvas.width = r.width * d; this.canvas.height = r.height * d;
+    for (const c of [this.canvas, this.over]) { c.width = r.width * d; c.height = r.height * d; }
     this.draw();
   }
 
@@ -87,10 +94,11 @@ export class BusMap {
   screen(x, y) { const [mx, my] = this.mid(); return [(x - this.x) * this.k + mx, (y - this.y) * this.k + my]; }
 
   draw() {
-    if (!this.queued) { this.queued = true; requestAnimationFrame(() => { this.queued = false; this.paint(); }); }
+    if (!this.queued) { this.queued = true; requestAnimationFrame(() => { this.queued = false; this.paint(); if (!this.playing) this.crowd(); }); }
   }
 
   paint() {
+    this.glide();
     const { g, k, d, w, h, col, t } = this;
     if (!w || !col) return;
     const [mx, my] = this.mid();
@@ -114,9 +122,23 @@ export class BusMap {
     stroke(trunk, col.road, 1.7 * grow);
     g.setLineDash([4 * px, 4 * px]); stroke(rail, col.rail, 0.9); g.setLineDash([]);
     stroke(metro, col.metro, Math.min(2.4, 1.1 * grow));
+    let head = null;
     if (this.trip) {
       g.setLineDash([1 * px, 6 * px]); for (const p of this.trip.walks) stroke(p, col.ink, 3); g.setLineDash([]);
-      for (const p of this.trip.rides) { stroke(p, col.sheet, 8); stroke(p, col.go, 4.5); }
+      // The line draws itself from the first stop, with the bus at its head.
+      const { rides, long, since } = this.trip, part = still.matches ? 1 : settle((performance.now() - since) / 1400);
+      let left = long * part;
+      for (const pts of rides) {
+        const p = new Path2D();
+        p.moveTo(...pts[0]);
+        for (let i = 1; i < pts.length && left > 0; i++) {
+          const [a, b] = [pts[i - 1], pts[i]], len = Math.hypot(b[0] - a[0], b[1] - a[1]), f = Math.min(1, left / (len || 1));
+          head = [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
+          p.lineTo(...head); left -= len;
+        }
+        stroke(p, col.sheet, 8); stroke(p, col.go, 4.5);
+      }
+      if (part < 1) this.draw(); else head = null;
     }
     g.setTransform(d, 0, 0, d, 0, 0);
 
@@ -170,7 +192,45 @@ export class BusMap {
       const n = c.name(i), tw = g.measureText(n).width;
       if (free(x - tw / 2, y - 7, tw, 14)) label(n, x - tw / 2, y - 7, g.font, col.mute);
     }
+    if (head) { const [x, y] = this.screen(...head); g.fillStyle = col.ink; g.fillRect(x - 9, y - 9, 18, 18); g.fillStyle = col.next; g.fillRect(x - 6, y - 6, 12, 12); }
     if (this.me) { const [x, y] = this.screen(...this.me); dot(x, y, 7, col.head, col.sheet, 3); }
+  }
+
+  /** Draws a dot for every bus on the road, where the timetable puts it. */
+  crowd() {
+    const { gf: g, d, w, h, k, col } = this, when = this.now();
+    if (!w || !col) return;
+    g.setTransform(d, 0, 0, d, 0, 0);
+    g.clearRect(0, 0, w, h);
+    if (!when) return;
+    const at = this.engine.fleet(...when), r = Math.min(9, Math.max(2.4, 11 * Math.sqrt(k)));
+    const [mx, my] = this.mid(), ox = mx - this.x * k, oy = my - this.y * k;
+    const spots = [];
+    for (let i = 0; i < at.length; i += 2) {
+      const x = wx(at[i + 1]) * k + ox, y = wy(at[i]) * k + oy;
+      if (x > -9 && y > -9 && x < w + 9 && y < h + 9) spots.push(x, y);
+    }
+    const all = (c, r) => { g.fillStyle = c; for (let i = 0; i < spots.length; i += 2) g.fillRect(spots[i] - r / 2, spots[i + 1] - r / 2, r, r); };
+    if (r > 4) all(col.land, r + 2.5);
+    all(col.dot, r);
+  }
+
+  /** Keeps the dots moving: every frame while the day plays, else about as often as they visibly move. */
+  beat() {
+    clearTimeout(this.next); cancelAnimationFrame(this.frame);
+    if (document.hidden) return;
+    this.crowd();
+    if (this.playing) this.frame = requestAnimationFrame(() => this.beat());
+    else if (this.now()) this.next = setTimeout(() => this.beat(), still.matches ? 15000 : M / this.k < 6 ? 100 : 1000);
+  }
+
+  /** Moves the view a step towards where `fit` wants it. */
+  glide() {
+    const go = this.go;
+    if (!go) return;
+    const f = settle((performance.now() - go.since) / 900), mix = (a, b) => a + (b - a) * f;
+    this.x = mix(go.from[0], go.to[0]); this.y = mix(go.from[1], go.to[1]); this.k = Math.exp(mix(go.from[2], go.to[2]));
+    if (f < 1) this.draw(); else this.go = null;
   }
 
   zoom(f, px = this.mid()[0], py = this.mid()[1]) {
@@ -186,8 +246,8 @@ export class BusMap {
     if (!pts.length || !this.w) return;
     const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
     const a = Math.min(...xs), b = Math.max(...xs), c = Math.min(...ys), d = Math.max(...ys);
-    this.x = (a + b) / 2; this.y = (c + d) / 2;
-    this.k = Math.min(1.2, (this.w - 80) / Math.max(b - a, least), Math.max(60, this.h - this.pad - 70) / Math.max(d - c, least));
+    const k = Math.min(1.2, (this.w - 80) / Math.max(b - a, least), Math.max(60, this.h - this.pad - 70) / Math.max(d - c, least));
+    this.go = { since: still.matches ? -1e9 : performance.now(), from: [this.x, this.y, Math.log(this.k)], to: [(a + b) / 2, (c + d) / 2, Math.log(k)] };
     this.draw();
   }
 
@@ -195,14 +255,14 @@ export class BusMap {
   journey(j, from, to) {
     const { t } = this, at = (s) => [wx(t.stLon[s]), wy(t.stLat[s])];
     this.trip = null; this.pins = [];
-    if (!j) return this.draw();
+    if (!j) { this.beat(); return this.draw(); }
     const rides = [], walks = [], pts = [];
     const pin = (s, big) => { const [x, y] = at(s); pts.push([x, y]); this.pins.push({ x, y, name: t.stopName(s), big }); };
     const walk = (a, b) => { if (a !== b) { const p = new Path2D(); p.moveTo(...at(a)); p.lineTo(...at(b)); walks.push(p); } };
     if (j.walkIn) walk(from, t.sqStop[j.legs[0].on]);
     j.legs.forEach((l, i) => {
-      const p = new Path2D();
-      for (let q = l.on; q < l.off; q++) this.edge(p, t.sqEdge[q], q === l.on);
+      const p = [at(t.sqStop[l.on])];
+      for (let q = l.on; q < l.off; q++) this.edge(p, t.sqEdge[q]);
       rides.push(p);
       if (i) walk(t.sqStop[j.legs[i - 1].off], t.sqStop[l.on]);
       pin(t.sqStop[l.on], true);
@@ -211,7 +271,9 @@ export class BusMap {
     });
     if (j.walkOut) walk(t.sqStop[j.legs.at(-1).off], to);
     this.pins.sort((a, b) => b.big - a.big);
-    this.trip = { rides, walks };
+    const long = rides.reduce((n, p) => n + p.reduce((m, b, i) => m + (i ? Math.hypot(b[0] - p[i - 1][0], b[1] - p[i - 1][1]) : 0), 0), 0);
+    this.trip = { rides, walks, long, since: performance.now() };
+    this.beat();
     this.fit(pts);
   }
 
@@ -219,7 +281,7 @@ export class BusMap {
     const el = this.canvas, on = new Map();
     let moved = 0, gap = 0;
     const where = (e) => { const r = el.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
-    el.addEventListener("pointerdown", (e) => { el.setPointerCapture(e.pointerId); on.set(e.pointerId, where(e)); if (on.size === 1) moved = 0; gap = 0; });
+    el.addEventListener("pointerdown", (e) => { this.go = null; el.setPointerCapture(e.pointerId); on.set(e.pointerId, where(e)); if (on.size === 1) moved = 0; gap = 0; });
     el.addEventListener("pointermove", (e) => {
       const was = on.get(e.pointerId);
       if (!was) return;
@@ -239,7 +301,7 @@ export class BusMap {
     el.addEventListener("pointerup", up);
     el.addEventListener("pointercancel", up);
     el.addEventListener("wheel", (e) => {
-      e.preventDefault();
+      e.preventDefault(); this.go = null;
       // A pinch on a laptop's touchpad arrives as a wheel with ctrl held, in small steps.
       this.zoom(Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : e.ctrlKey ? 0.01 : 0.0016)), ...where(e)); }, { passive: false });
   }

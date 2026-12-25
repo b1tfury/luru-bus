@@ -14,8 +14,41 @@ const state = { from: -1, to: -1, day: 0, at: 0, live: true };
 
 /** The time in Bengaluru, whatever the phone is set to: [day with Monday 0, seconds]. */
 function clock() {
-  const d = new Date(Date.now() + 5.5 * 3600e3);
-  return [(d.getUTCDay() + 6) % 7, d.getUTCHours() * 3600 + d.getUTCMinutes() * 60];
+  const [d, s] = moment();
+  return [d, s - s % 60];
+}
+function moment() {
+  const ms = Date.now() + 5.5 * 3600e3;
+  return [(Math.floor(ms / 864e5) + 3) % 7, ms % 864e5 / 1000];
+}
+
+/* Playing the day: two minutes of timetable pass each second. */
+const PACE = 120;
+let run = null;
+function playing() {
+  const s = run.at + (performance.now() - run.since) / 1000 * PACE;
+  return [(run.day + Math.floor(s / 86400)) % 7, s % 86400];
+}
+/** The moment whose buses the map shows, or nothing while it shows a journey. */
+function shown() {
+  if (run) {
+    const [d, s] = playing(), text = hm(s);
+    if ($("clock").firstChild?.data !== text) $("clock").replaceChildren(text, el("small", { textContent: `${DAYS[d]}, by the timetable` }));
+    return [d, s];
+  }
+  return map.trip ? null : state.live ? moment() : [state.day, state.at];
+}
+function play() {
+  if (run) { [state.day, state.at] = playing(); state.at -= state.at % 60; state.live = false; run = null; }
+  else {
+    run = { day: state.day, at: state.at, since: performance.now() };
+    if (!wide.matches) $("sheet").classList.add("low");
+  }
+  map.playing = !!run;
+  $("clock").hidden = !run;
+  $("play").setAttribute("aria-pressed", !!run);
+  $("play").setAttribute("aria-label", run ? "Stop at this time" : "Play the day: watch the buses move");
+  if (run) map.beat(); else { tick(); search(); }
 }
 const hm = (s) => { const x = ((Math.floor(s / 60) % 1440) + 1440) % 1440; return String(Math.floor(x / 60)).padStart(2, "0") + ":" + String(x % 60).padStart(2, "0"); };
 const time = (s) => el("time", {}, ...(s >= 86400 ? [el("small", { textContent: DAYS[(state.day + 1) % 7].slice(0, 3) })] : []), hm(s));
@@ -69,7 +102,7 @@ function show(...nodes) { $("out").replaceChildren(...(fresh ? [fresh] : []), ..
 
 function home() {
   map.journey(null);
-  show(el("p", { className: "note", textContent: `Pick two stops to see the next buses between them, or tap a stop on the map. ${t.stops.toLocaleString("en-IN")} stops and ${t.trips.toLocaleString("en-IN")} trips are stored on this device.` }), about());
+  show(el("p", { className: "note", textContent: `Pick two stops to see the next buses between them, or tap a stop on the map. ${t.stops.toLocaleString("en-IN")} stops and ${t.trips.toLocaleString("en-IN")} trips are stored on this device. The moving dots are buses where the timetable puts them, not live. Press play on the map to watch a whole day.` }), about());
 }
 
 function row(j, first) {
@@ -263,6 +296,7 @@ async function start() {
   $("day").append(...DAYS.map((d, i) => el("option", { value: i, textContent: d })));
   map = new BusMap($("map"), engine, { onStop: (s) => { closeHits(); board(t.place[s]); } });
   chart = map.c;
+  map.now = shown;
   pad();
   restore(); tick(); search();
   wire();
@@ -301,11 +335,14 @@ function wire() {
     state.from = t.place[best]; closeHits(); search();
     if (state.to < 0) map.fit([[x, y]]);
   }, () => show(el("p", { className: "note", textContent: "This device did not share its location. Allow location for this page, or type a stop name." })), { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
+  $("play").onclick = play;
   $("in").onclick = () => map.zoom(1.6); $("less").onclick = () => map.zoom(1 / 1.6);
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => map.theme());
   addEventListener("resize", () => { pad(); map.draw(); });
   addEventListener("hashchange", () => { restore(); tick(); search(); });
-  document.addEventListener("visibilitychange", () => { if (!document.hidden && state.live && !$("out").querySelector(".back")) { tick(); search(); } });
+  document.addEventListener("visibilitychange", () => {
+    map.beat();
+    if (!document.hidden && state.live && !$("out").querySelector(".back")) { tick(); search(); } });
 }
 
 /** Says when a newer timetable has been downloaded and waits for a tap to use it. */

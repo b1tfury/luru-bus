@@ -6,9 +6,9 @@ namespace bus.codec
 const FIX: u64 = 4096
 const BITS: u32 = 24
 const SLOTS: u64 = 16_777_216
-const MAX_CTX: u64 = 7
+const MAX_CTX: u64 = 9
 /// Mixer weights in a set: one per context and how sure it is.
-const SET: u64 = 56
+const SET: u64 = 81
 /// How fast the mixers learn.
 const RATE: i64 = 2
 /// Mixer weight sets: 64 kinds, times how well the first two contexts are known.
@@ -23,12 +23,13 @@ pub struct Coder {
     pub bytes: Vec<u8>
     /// Per slot: probability of a one in the top 22 bits, a hit count in the low 10.
     slots: Vec<u32>
+    fast: Vec<u16>
     weights: Vec<i32>
     stretches: Vec<i32>
     /// Last correction: what really happened after each guess, per kind and place in the number.
     fixes: Vec<i32>
     /// Hashed contexts for the value being coded; the caller fills `n` of them.
-    ctx: [u32; 7]
+    ctx: [u32; 9]
     n: u64 = 0
     kind: u64 = 0
 }
@@ -62,10 +63,11 @@ fn start(writing: bool, move bytes: Vec<u8>) -> Coder {
         writing: writing
         bytes: move bytes
         slots: Vec.filled<u32>(SLOTS, 0x8000_0000)
+        fast: Vec.filled<u16>(SLOTS, 0x8000)
         weights: Vec.filled<i32>(SETS * 2 * SET, 22000)
         stretches: stretch_table()
         fixes: Vec.from_fn<i32>(FIX * 33, |i| { (squash((i % 33).to_i64() * 128 - 2048) * 16).to_i32() })
-        ctx: [0; 7]
+        ctx: [0; 9]
     }
 }
 
@@ -123,13 +125,15 @@ fn sure(slot: u32) -> u64 {
 
 @overflow(wrap)
 fn Coder.bit(mut c: Coder, node: u32, bit: bool) -> bool {
-    let idx: [u64; 7] = [0; 7]
-    let ow: [u64; 7] = [0; 7]
-    let st: [i64; 7] = [0; 7]
+    let idx: [u64; 9] = [0; 9]
+    let ow: [u64; 9] = [0; 9]
+    let st: [i64; 9] = [0; 9]
+    let sf: [i64; 9] = [0; 9]
     let n = c.n
     for i in 0..n {
         let k = (mix(c.ctx[i], node) >> (32 - BITS)).to_u64()
         idx[i] = k
+        sf[i] = c.stretches[(c.fast[k] >> 4).to_u64()].to_i64()
         ow[i] = i * 8 + sure(c.slots[k])
         st[i] = c.stretches[(c.slots[k] >> 20).to_u64()].to_i64()
     }
@@ -140,7 +144,7 @@ fn Coder.bit(mut c: Coder, node: u32, bit: bool) -> bool {
     let dot2: i64 = 0
     for i in 0..n {
         dot += st[i] * c.weights[set + i].to_i64()
-        dot2 += st[i] * c.weights[set2 + ow[i]].to_i64()
+        dot2 += st[i] * c.weights[set2 + ow[i]].to_i64() + sf[i] * c.weights[set2 + 72 + i].to_i64()
     }
     let p1 = squash(dot >> 16)
     let p2 = squash(dot2 >> 16)
@@ -173,12 +177,16 @@ fn Coder.bit(mut c: Coder, node: u32, bit: bool) -> bool {
         c.weights[set + i] = w.to_i32()
         let w2 = c.weights[set2 + ow[i]].to_i64() + ((st[i] * (goal - p2) * RATE + 0x400) >> 11)
         c.weights[set2 + ow[i]] = w2.to_i32()
+        let w3 = c.weights[set2 + 72 + i].to_i64() + ((sf[i] * (goal - p2) * RATE + 0x400) >> 11)
+        c.weights[set2 + 72 + i] = w3.to_i32()
+        let f0 = c.fast[idx[i]].to_i64()
+        c.fast[idx[i]] = (f0 + ((if y { 65535 } else { 0 }) - f0) / 4).to_u16()
         let s = c.slots[idx[i]]
         let count = s & 1023
         let pr = (s >> 10).to_i64()
         let full: i64 = if y { 4_194_303 } else { 0 }
         let moved = pr + (full - pr) * 2 / (count.to_i64() * 2 + 3)
-        c.slots[idx[i]] = (moved.to_u32() << 10) | (if count < 30 { count + 1 } else { count })
+        c.slots[idx[i]] = (moved.to_u32() << 10) | (if count < 250 { count + 1 } else { count })
     }
     y
 }
