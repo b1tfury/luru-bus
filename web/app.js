@@ -5,12 +5,13 @@ import { createMap, M, wx, wy } from "./map.js";
 const PAGE = typeof document !== "undefined";
 
 const $ = (id) => document.getElementById(id);
-const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+const DAYS = "Monday Tuesday Wednesday Thursday Friday Saturday Sunday".split(" ");
 const ends = ["from", "to"];
+const small = (...kids) => el("small", {}, ...kids);
 const CLASS = ["", "Express", "AC Vajra", "AC Airport", "Express", "AC Vajra"];
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
 
-let engine, t, map, chart, fresh = null, cached = false;
+let engine, t, map, chart, fresh, cached;
 const state = { from: -1, to: -1, day: 0, at: 0, current: true };
 
 /** The time in Bengaluru, whatever the phone is set to: [day with Monday 0, seconds]. */
@@ -39,13 +40,13 @@ function shown() {
 }
 // Playback is a map preview. Its clock never becomes the departure time.
 function play() {
-  run = run ? null : { day: state.day, at: state.at, since: performance.now() };
+  run = run ? null : { ...state, since: performance.now() };
   map.playing = !!run;
   $("play").ariaPressed = !!run;
   map.beat();
 }
 const hm = s => new Date(s * 1000).toISOString().slice(11, 16);
-const time = (s) => el("time", {}, hm(s), s >= 86400 ? el("small", {}, " +1d") : "");
+const time = (s) => el("time", {}, hm(s), s >= 86400 ? small(" +1d") : "");
 const mins = (s) => Math.max(1, Math.round(s / 60)) + " min";
 const name = s => t.stopName(s).replace("(", " (");
 const button = (className, onclick, ...kids) => el("button", {className, onclick}, ...kids);
@@ -68,11 +69,12 @@ function near(s) {
   return chart.name(i);
 }
 
-const plate = (p) => el("span", { className: "plate" }, t.routeName(t.paRoute[p]));
-function kind(p) {
+function badges(p) {
   const bits = t.rtClass[t.paRoute[p]];
   const i = [3, 2, 5, 4, 1].find((b) => bits >> b & 1);
-  return i && !(bits & 1) ? [el("span", { className: "tag" }, CLASS[i])] : [];
+  const tags = [el("span", { className:"plate" }, t.routeName(t.paRoute[p]))];
+  if (i && !(bits & 1)) tags.push(el("span", { className:"tag" }, CLASS[i]));
+  return tags;
 }
 const terminal = p => t.sqStop[t.paSeq[p + 1] - 1];
 const last = p => name(terminal(p));
@@ -81,7 +83,7 @@ const last = p => name(terminal(p));
 function busId(p, trip) {
   const r = t.paRoute[p], dir = t.paDir[p], start = t.trStart[trip];
   let same = 0;
-  for (let q = 0; q < t.patterns && q <= p; q++) {
+  for (let q = 0; q <= p; q++) {
     if (t.paRoute[q] !== r || t.paDir[q] !== dir) continue;
     for (let i = t.paTrip[q]; i < t.paTrip[q + 1] && i < trip; i++) if (t.trStart[i] === start) same++;
   }
@@ -92,7 +94,7 @@ const link = (url, label) => el("a", {href:"https://" + url, target:"_blank", re
 function about() {
   return el("details", {}, el("summary", {}, "Timetable & credits"),
     note("BMTC timetable · " + String(t.date).replace(/(....)(..)(..)/, "$1-$2-$3") +
-      ". Later stops are estimates. Public holidays are not marked. Map dots simulate scheduled buses, not live locations."),
+      ". Later stops are estimates. Public holidays are not marked. Buses are simulated, not live."),
     note(link("github.com/Vonter/bmtc-gtfs","bmtc-gtfs"), " · © ", link("www.openstreetmap.org/copyright","OpenStreetMap contributors"), " · ",
       link("overturemaps.org/","Overture Maps Foundation"), " · ", link("opendatacommons.org/licenses/odbl/1-0/","ODbL"), ". Not an official BMTC app."));
 }
@@ -103,7 +105,7 @@ function walk(s, prefix = "") {
   const lat = t.stLat[s], lon = t.stLon[s];
   const m = map.me && M * Math.hypot(wx(lon) - map.me[0], wy(lat) - map.me[1]);
   const estimate = map.accuracy <= 100 && m > map.accuracy && m <= 2000;
-  return el("small", {}, el("b", {}, prefix, name(s)),
+  return small(el("b", {}, prefix, name(s)),
     ...(estimate ? [el("br"), Math.round(m) + " m direct · ~" + mins(m * 1.3 / 1.2) + " walk from you"] : []),
     link("www.google.com/maps/dir/?api=1&travelmode=walking&destination=" + lat / 1e5 + "%2C" + lon / 1e5, "Walk with Google Maps ↗"));
 }
@@ -123,7 +125,7 @@ function home() {
   map.journey(null);
   // Weight counts scheduled calls at each place, not passenger traffic.
   const major = Array.from(t.weight.keys()).sort((a, b) => t.weight[b] - t.weight[a]);
-  const shortcuts = stops => stops.map(s => button("shortcut", () => pick(s, "from"), name(s), el("small", {}, near(s))));
+  const shortcuts = stops => stops.map(s => button("shortcut", () => pick(s, "from"), name(s), small(near(s))));
   show(
     ...(recent.length ? [title("Recent stops"), ...shortcuts(recent)] : []),
     title("Major stops"), ...shortcuts(major.filter(s => !recent.includes(s)).slice(0, 6)));
@@ -141,9 +143,9 @@ function row(j, first) {
   else info.push((l.off - l.on) + " stops");
   if (j.walkOut) info.push("Walk " + mins(j.walkOut));
   return button(first ? "bus next" : "bus", e => detail(j, returnToList(e.currentTarget)),
-    el("div", {}, time(leave), ...(board ? [] : [" → ", time(j.arrive), el("small", {}, mins(j.arrive - j.leave))])),
-    el("strong", {}, ...j.legs.flatMap(x => [plate(x.pattern), ...kind(x.pattern)]),
-      el("small", {}, info.join(" · "))));
+    el("div", {}, time(leave), ...(board ? [] : [" → ", time(j.arrive), small(mins(j.arrive - j.leave))])),
+    el("strong", {}, ...j.legs.flatMap(x => badges(x.pattern)),
+      small(info.join(" · "))));
 }
 
 function statusLabel() {
@@ -154,12 +156,12 @@ function statusLabel() {
 let boardPlace, inDetail;
 function returnToList(target) {
   const out = $("out"), scroll = out.scrollTop;
-  const buttons = () => out.querySelectorAll("button");
-  const index = [...buttons()].indexOf(target);
+  const buttons = out.getElementsByTagName("button");
+  const index = [...buttons].indexOf(target);
   return () => {
     search(boardPlace);
     out.scrollTop = scroll;
-    buttons()[index]?.focus();
+    buttons[index]?.focus();
   };
 }
 
@@ -188,12 +190,13 @@ function search(place) {
   sheet().toggle("compact", state.from >= 0);
   statusLabel();
   updateTime();
-  if (state.from < 0) return home();
-  if (place != null || state.to < 0) return showBoard(place ?? state.from);
-  const all = state.from === state.to ? [] : engine.plan(state.from, state.to, state.day, state.at);
+  const { from, to, day, at } = state;
+  if (from < 0) return home();
+  if (place != null || to < 0) return showBoard(place ?? from);
+  const all = from === to ? [] : engine.plan(from, to, day, at);
   if (!all.length) {
     map.journey(null);
-    return show(note(state.from === state.to ? "Choose two different stops." : "No journey with up to three buses. Try another stop or time."));
+    return show(note(from === to ? "Choose two different stops." : "No trip with up to 3 buses. Try another time."));
   }
   const direct = all.filter(j => j.legs.length === 1);
   const seen = new Set();
@@ -205,9 +208,10 @@ function search(place) {
   const rows = list => list.map(j => row(j, j === best));
   const out = direct.length ? [title("Direct buses"), ...rows(direct.slice(0, 3))] : [note("No direct buses in the next 24 hours.")];
   if (change.length) out.push(title("With changes"), ...rows(change));
-  if (direct.length > 3) out.push(...(change.length ? [title("More direct buses")] : []), ...rows(direct.slice(3, 20)));
+  if (direct.length > 3 && change.length) out.push(title("More direct buses"));
+  out.push(...rows(direct.slice(3, 20)));
   show(...out);
-  map.journey(best, state.from, state.to);
+  map.journey(best, from, to);
 }
 
 function detail(j, back) {
@@ -227,7 +231,7 @@ function detail(j, back) {
     }
     const start = t.sqStop[t.paSeq[l.pattern]];
     out.push(el("section", { className: "leg" },
-      el("header", {}, plate(l.pattern), ...kind(l.pattern), el("span", {}, "to " + last(l.pattern))),
+      el("header", {}, ...badges(l.pattern), el("span", {}, "to " + last(l.pattern))),
       note(`Bus ID ${busId(l.pattern, l.trip)}. Leaves ${t.stopName(start)} at ${hm(t.trStart[l.trip] * 60)}. `), list));
   });
   if (j.walkOut) out.push(note(`Walk ${mins(j.walkOut)} to ${t.stopName(state.to)}.`));
@@ -242,7 +246,7 @@ function showBoard(place) {
   map.journey(null, nearby ? map.closest : place);
   const codes = [];
   for (let s = 0; s < t.stops; s++) if (t.place[s] === place) codes.push(t.stopId(s));
-  show(title("Departures · " + name(place)), el("small", {}, "Stop ID " + codes.join(", ")),
+  show(title("Departures · " + name(place)), small("Stop ID " + codes.join(", ")),
     ...(nearby ? [walk(map.closest)] : []),
     ...(state.from === place ? [] : [button("choose", () => pick(place, "from"), "From here"), button("choose", () => pick(place, "to"), "To here")]),
     ...(rows.length ? [] : [note("No buses in the next 24 hours.")]),
@@ -253,19 +257,19 @@ function showBoard(place) {
 }
 
 /* Choosing a stop */
-let field = null, picks = [], chosen = 0;
+const keepFocus = e => e.preventDefault();
+let field, picks = [], chosen;
 function suggest(input) {
-  field = input;
   const q = input.value.trim();
   picks = q ? engine.find(q).slice(0, 20) : recent.filter(s => s !== state.from);
   chosen = 0;
   const open = !!(q || picks.length);
   $("hits").replaceChildren(...picks.map((s, i) => {
-    return el("li", { id: "hit" + i, role: "option", ariaSelected: !i, onclick: () => pick(s), onpointerdown: e => e.preventDefault() },
-      name(s), el("small", {}, near(s) + " · " + t.stopId(s)));
+    return el("li", { id: "hit" + i, role: "option", ariaSelected: !i, onclick: () => pick(s) },
+      name(s), small(near(s) + " · " + t.stopId(s)));
   }));
   $("hits").scrollTop = 0;
-  if (q && !picks.length) $("hits").append(el("li", {}, "No match. Try a nearby stop or ID."));
+  if (q && !picks.length) $("hits").append(el("li", {}, "Try another stop or ID."));
   toggleHits(open);
   input.ariaExpanded = open;
   if (picks.length) input.setAttribute("aria-activedescendant", "hit0"); else input.removeAttribute("aria-activedescendant");
@@ -273,7 +277,7 @@ function suggest(input) {
 function toggleHits(open) {
   $("hits").hidden = !open;
   $("out").hidden = open;
-  sheet().toggle("typing", open);
+  sheet().toggle("typing", open || !$("keys").hidden);
 }
 function closeHits() {
   toggleHits(false);
@@ -303,8 +307,7 @@ function choose(step) {
 /* The address holds the question, so a search can be shared or bookmarked. */
 function save() {
   const q = new URLSearchParams();
-  if (state.from >= 0) q.set("from", t.stopId(state.from));
-  if (state.to >= 0) q.set("to", t.stopId(state.to));
+  for (const k of ends) if (state[k] >= 0) q.set(k, t.stopId(state[k]));
   if (!state.current) { q.set("day", DAYS[state.day].slice(0, 3).toLowerCase()); q.set("at", hm(state.at)); }
   history.replaceState(null, "", "#" + q);
 }
@@ -332,8 +335,11 @@ async function unpacked(bytes) {
   const parts = ["arena", "index", "chart"], url = (p) => `unpacked/${id}/${p}`;
   const store = await globalThis.caches?.open("unpacked").catch(() => null);
   if (store) {
-    const got = await Promise.all(parts.map((p) => store.match(url(p))));
-    if (got.every(Boolean)) return Object.fromEntries(await Promise.all(got.map(async (r, i) => [parts[i], new Int32Array(await r.arrayBuffer())])));
+    const entries = await Promise.all(parts.map(async p => {
+      const r = await store.match(url(p));
+      return r && [p, new Int32Array(await r.arrayBuffer())];
+    }));
+    if (entries.every(Boolean)) return Object.fromEntries(entries);
   }
   const saved = await new Promise((ok, no) => {
     const w = new Worker("app.js", { type: "module" });
@@ -352,11 +358,10 @@ async function start() {
   const bytes = await (await fetch("bus.wasm")).arrayBuffer();
   engine = await open(bytes, await unpacked(bytes));
   t = engine.t;
-  $("day").append(...DAYS.map((d, i) => el("option", { value: i, textContent: d })));
+  $("day").append(...DAYS.map((d, i) => new Option(d, i)));
   // Save persistent stop IDs. Array indices can change with each timetable.
   try {
-    recent = (localStorage.luruStops || "").split(",").slice(0, 4).filter(Boolean)
-      .map(t.stopById).filter(s => s >= 0).map(s => t.place[s]);
+    recent = localStorage.luruStops?.split(",").slice(0, 4).map(t.stopById).filter(s => s >= 0).map(s => t.place[s]) || [];
   } catch {}
   map = createMap($("map"), engine, s => {
     expand();
@@ -370,16 +375,67 @@ async function start() {
   wire();
   locate();
   if (ends.includes(typing.id)) {
+    field = typing;
     typing.value = query;
     suggest(typing);
   }
 }
 
+// The on-screen keys edit the real search field, including its current selection.
+// Keep the native keyboard on desktops and short screens, or after Phone keys.
+function keypad() {
+  const keys = $("keys");
+  $("hits").onpointerdown = keys.onpointerdown = keepFocus;
+  const phone = "Phone keys";
+  let touch = navigator.maxTouchPoints;
+  function press(key) {
+    const i = document.activeElement, a = i.selectionStart, b = i.selectionEnd;
+    if (key === phone) {
+      // Refocus inside the tap so the OS can open its keyboard. Keep the query.
+      touch = false;
+      const blur = i.onblur;
+      i.onblur = null;
+      i.blur();
+      update();
+      i.focus();
+      i.onblur = blur;
+      i.setSelectionRange(a, b);
+    } else if (key === "Go") submit(i);
+    else {
+      const del = key === "⌫";
+      i.setRangeText(del ? "" : key === "Space" ? " " : key, del && a === b && a ? a - 1 : a, b, "end");
+      suggest(i);
+    }
+  }
+  if (touch) for (const row of ["1234567890", "QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM⌫", [phone, "Space", "Go"]]) {
+    keys.append(el("div", {}, ...[...row].map(key => el("button", {
+      tabIndex:-1, onclick: () => press(key), ariaLabel:key === "⌫" ? "Backspace" : null
+    }, key))));
+  }
+  function update() {
+    const custom = touch && window.visualViewport?.height >= 500;
+    for (const k of ends) $(k).inputMode = custom ? "none" : "search";
+    const id = document.activeElement.id;
+    keys.hidden = !custom || !ends.includes(id);
+    // Avoid shifting a shortcut or departure under the finger before click.
+    $("out").onpointerdown = keys.hidden ? null : e => e.target.closest("button") && keepFocus(e);
+    sheet().toggle("typing", !keys.hidden || !$("hits").hidden);
+    if (!keys.hidden) keys.lastChild.lastChild.textContent = id === "from" ? "Next" : "Search";
+  }
+  return update;
+}
+function submit(i) {
+  if (!$("hits").hidden && picks.length) pick(picks[chosen]);
+  else i.blur();
+}
+
 function wire() {
+  const pad = keypad();
   // A software keyboard can move and shrink only the visible part of the page.
   const view = window.visualViewport;
   if (view) {
     const size = () => {
+      pad();
       document.body.style.cssText = `--y:${view.offsetTop}px;--h:${view.height}px`;
     };
     view.onresize = view.onscroll = size;
@@ -387,15 +443,16 @@ function wire() {
   }
   for (const k of ends) {
     const i = $(k);
-    i.onfocus = () => i.select();
+    i.onfocus = () => { field = i; i.select(); pad(); };
     i.oninput = () => suggest(i);
     i.onkeydown = (e) => {
       if (e.key === "ArrowDown") { e.preventDefault(); choose(1); }
       else if (e.key === "ArrowUp") { e.preventDefault(); choose(-1); }
       else if (e.key === "Escape") { e.preventDefault(); closeHits(); i.blur(); }
-      else if (e.key === "Enter") { e.preventDefault(); if (!$("hits").hidden && picks.length) pick(picks[chosen]); else i.blur(); }
+      else if (e.key === "Enter") { e.preventDefault(); submit(i); }
     };
     i.onblur = () => {
+      pad();
       if (!i.value.trim() && state[k] >= 0) { state[k] = -1; search(); }
       else closeHits();
     };
@@ -438,7 +495,7 @@ function wire() {
   $("play").onclick = play;
   $("in").onclick = () => map.zoom(1.6); $("less").onclick = () => map.zoom(1 / 1.6);
   matchMedia("(prefers-color-scheme: dark)").onchange = () => map.theme();
-  addEventListener("hashchange", () => { restore(); search(); });
+  window.onhashchange = () => { restore(); search(); };
   document.onvisibilitychange = () => { map.beat(); refresh(); };
   setInterval(refresh, 5000);
 }
@@ -474,25 +531,26 @@ function locate(tap) {
 
 /** Says when a newer timetable has been downloaded and waits for a tap to use it. */
 function updates() {
-  if (!("serviceWorker" in navigator)) return;
-  navigator.serviceWorker.ready.then(() => { cached = true; statusLabel(); });
-  const had = !!navigator.serviceWorker.controller;
-  navigator.serviceWorker.register("sw.js").then((reg) => {
+  const sw = navigator.serviceWorker;
+  if (!sw) return;
+  sw.ready.then(() => { cached = true; statusLabel(); });
+  const had = sw.controller;
+  sw.register("sw.js").then((reg) => {
     const offer = () => {
       if (!reg.waiting || !had) return;
       fresh = button("update", () => reg.waiting.postMessage("update"), "Use downloaded update");
       $("out").prepend(fresh);
     };
     offer();
-    reg.addEventListener("updatefound", () => reg.installing?.addEventListener("statechange", offer));
+    reg.onupdatefound = () => reg.installing?.addEventListener("statechange", offer);
   });
-  if (had) navigator.serviceWorker.addEventListener("controllerchange", () => location.reload());
+  if (had) sw.oncontrollerchange = () => location.reload();
 }
 
 if (PAGE) {
   start().catch((e) => {
     console.error(e);
-    $("out").replaceChildren(note("Cannot open timetable. Check your connection and reload."));
+    $("out").replaceChildren(note("Check your connection and reload."));
   });
   updates();
 } else {

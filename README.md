@@ -9,6 +9,14 @@ The engine is written in [Blood](https://github.com/anomalyco/blood) and compile
 One 0.27 MB file, `bus.wasm`, holds the engine, 9,979 stops, 5,005 routes, 67,343 trips and the map.
 The whole app is a download of about 256 KB. After the first visit it needs no network.
 
+## Stop search
+
+Tap **From** or **To** and type a stop name or ID. On touchscreens with enough
+height, the built-in keypad shows letters and numbers together. **Next** picks
+the highlighted origin and **Search** picks the destination. Tap **Phone keys**
+for your usual keyboard, including other languages. This keeps your text and
+selection and applies to both fields until you reload.
+
 ## Location
 
 On opening, the app asks the browser for a fresh, high-accuracy location. Use HTTPS or

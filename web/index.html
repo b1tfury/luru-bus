@@ -4,10 +4,10 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
 <title>Luru Bus · Bengaluru BMTC timetable</title>
 <meta name="theme-color" content="#191947">
-<link rel="stylesheet" href="style.css">
 <link rel="preload" href="bus.wasm" as="fetch" crossorigin>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
 <body>
 <canvas id="map" aria-label="Bengaluru bus map" role="img"></canvas>
 <canvas id="fleet" aria-hidden="true"></canvas>
@@ -22,11 +22,10 @@
       <svg viewBox="0 0 152 60" aria-hidden="true">
         <path stroke="#969cff" stroke-width="3" d="M2 37h36M16 27h14M9 48h27M66 51h25"/>
         <path fill="currentColor" d="M36 46V10Q36 5 41 5H132Q139 5 141 13L148 33V46Z"/>
-        <path stroke="#191947" stroke-width="15" stroke-dasharray="14 3" d="M41 19h82"/>
-        <path fill="#191947" d="M123 12h13l6 14h-19zM95 20h14v26H95z"/>
-        <path stroke="#fff" stroke-width="4" d="M36 33h56m20 0h34"/>
-        <path stroke="currentColor" d="M102 17v30"/>
-        <g stroke="#191947" stroke-width="5" fill="white"><circle cx="56" cy="46" r="6"/><circle cx="126" cy="46" r="6"/></g>
+        <path fill="#191947" d="M41 12h14v14H41zm17 0h14v14H58zm17 0h14v14H75zm19 0h7v34h-7zm9 0h7v34h-7zm10 0h23l6 14h-29z"/>
+        <path stroke="white" stroke-width="4" d="M36 33h56m20 0h34"/>
+        <path stroke="#191947" stroke-linecap="round" stroke-width="18" d="M56 46h0m70 0h0"/>
+        <path stroke="white" stroke-linecap="round" stroke-width="8" d="M56 46h0m70 0h0"/>
       </svg>
       <small>Bengaluru · BMTC</small>
     </header>
@@ -43,6 +42,7 @@
   </div>
   <ul id="hits" role="listbox" aria-label="Matching stops" hidden></ul>
   <div id="out" aria-live="polite"><p id="loading">Opening timetable…</p></div>
+  <div id="keys" hidden></div>
 </main>
 <div id="picker" popover>
   <b>Leave at · Bengaluru time</b>

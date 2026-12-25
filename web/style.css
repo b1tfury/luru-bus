@@ -12,9 +12,9 @@
   }
 }
 * { box-sizing:border-box }
-body { margin:0; color:var(--ink); background:var(--land); font:16px/1.35 system-ui,sans-serif; -webkit-text-size-adjust:100% }
+body { margin:0; color:var(--ink); background:var(--land); font:16px/1.35 system-ui; font-variant-numeric:tabular-nums; -webkit-text-size-adjust:100% }
 button,input,select { background:none; border:0; color:inherit; font:inherit; min-height:46px; min-width:0; padding:0; font-weight:600 }
-button,summary, #hits li { cursor:pointer }
+button,summary,#hits li { cursor:pointer }
 :focus-visible { outline:3px solid var(--go); outline-offset:-3px }
 nav :focus-visible,#tools :focus-visible,#set:focus-visible { outline-color:var(--sun) }
 #swap:focus-visible { outline-color:var(--night) }
@@ -44,7 +44,7 @@ header svg { float:right; width:47%; max-width:180px; color:var(--sun) }
 .ends { display:grid; grid-template-columns:auto 1fr 46px; align-items:center; border-radius:18px; padding:0 10px 0 16px; background:var(--sheet); color:var(--ink); gap:0 10px }
 label { color:var(--mute); font-weight:600; font-size:14px }
 label:before { content:""; display:inline-block; width:8px; height:8px; border:3px solid var(--go); border-radius:50%; margin-right:10px }
-label+input+label:before { border-radius:3px; background:var(--go) }
+label[for=to]:before { border-radius:3px; background:var(--go) }
 input { height:56px; text-overflow:ellipsis; width:100%; appearance:none }
 input:focus-visible { outline:0; box-shadow:inset 0 -3px var(--go) }
 input::placeholder { color:var(--mute); font-weight:400; opacity:1 }
@@ -69,7 +69,7 @@ h2 { font-size:14px; margin:21px 0 6px; letter-spacing:1.2px; text-transform:upp
 .locate:before { content:"➤"; display:inline-block; transform:rotate(-45deg); margin:0 12px 0 6px }
 .shortcut,#hits li,.bus { position:relative; text-align:left; display:block; width:100%; padding:13px 22px 13px 50px; border-bottom:1px solid var(--line); font-weight:600 }
 .shortcut:before { content:""; position:absolute; left:0; top:calc(50% - 18px); width:36px; height:36px; background:url(icon.svg) center/contain }
-.shortcut:after,.bus:after { content:"›"; position:absolute; right:4px; top:calc(50% - 18px); color:var(--mute); font:28px system-ui }
+.shortcut:after,.bus:after { content:"›"; position:absolute; right:4px; top:calc(50% - 18px); color:var(--mute); font-size:28px }
 #hits li { padding:7px 6px }
 #hits [aria-selected=true],.shortcut:hover,.bus:hover,.next { background:var(--pick) }
 summary { padding:16px 0 }
@@ -79,20 +79,20 @@ summary { padding:16px 0 }
 .compact input,.typing input { height:46px }
 .compact label { font-size:0 }
 .compact label:before { margin:0 }
-nav small { color:#dedcff; font-size:12px; order:1 }
-#grip { order:2 }
-.bus { padding:10px 26px 10px 12px; font-variant-numeric:tabular-nums }
+nav small { color:#cfcef9; font-size:12px }
+.bus { padding:10px 26px 10px 12px }
 .next { border-left:4px solid var(--go); padding-left:8px; border-radius:12px }
-.bus div { display:flex; flex-wrap:wrap; align-items:center; gap:7px; color:var(--mute) }
+.bus div,strong,.leg header { display:flex; flex-wrap:wrap; align-items:center; gap:6px }
+.bus div { color:var(--mute) }
 time { font-size:21px; color:var(--ink); font-weight:700; letter-spacing:-.6px }
 time small { display:inline }
 .bus div small { margin-left:auto }
-strong,.leg header { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:4px }
+strong,.leg header { margin-top:4px }
 .plate { background:var(--sun); color:var(--night); border-radius:6px; padding:2px 7px; font-size:15px; font-weight:700 }
 .tag { color:var(--go); font-size:14px }
 .leg header { font-weight:600 }
 .stops { margin:20px 0; padding:0 }
-.stops li { display:grid; grid-template-columns:52px 1fr; gap:22px; padding-bottom:14px; position:relative; font-variant-numeric:tabular-nums }
+.stops li { display:grid; grid-template-columns:52px 1fr; gap:22px; padding-bottom:14px; position:relative }
 .stops li:before,.stops li:not(:last-child):after { content:""; position:absolute; top:7px; left:56px; border-radius:8px; background:var(--go); width:10px; height:10px }
 .stops li:not(:last-child):after { left:60px; height:100%; width:2px }
 .key { font-weight:700 }
@@ -105,18 +105,16 @@ strong,.leg header { display:flex; flex-wrap:wrap; align-items:center; gap:6px; 
   body:has(.low) canvas { height:calc(100% - 56px) }
   body:has(.low) #tools { display:grid }
   /* On a phone, preview a location or a trip above the sheet. */
-  #sheet:has(.leg,.here),#sheet.low { border-radius:18px 18px 0 0 }
-  #sheet:has(.leg,.here) { top:35% }
+  #sheet:has(.leg,.here),#sheet.low { border-radius:18px 18px 0 0; top:35% }
   @media(max-height:510px) { #sheet:has(.here) { top:0 } }
   body:has(#sheet:not(.low) :is(.leg,.here)) canvas { width:100%; height:36% }
   #sheet:has(.here) header { display:none }
   #sheet:has(.leg) .ends { display:none }
   .low #ask,#sheet:has(.leg) #ask { padding-top:0 }
   #sheet.low { top:calc(100% - 56px) }
-  .low .ends,.low header,.low #out,.low #when,.low svg,.low #hits { display:none }
+  .low :is(.ends,header,#out,#when,svg,#hits,nav small) { display:none }
   .low #grip { width:100%; background:none; font-size:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
   .low #grip:before { content:"⌃  " attr(data-label); font-size:16px }
-  .low nav small { display:none }
 }
 @media(min-width:700px) {
   body { --side:clamp(360px,39vw,480px) }
@@ -135,3 +133,12 @@ strong,.leg header { display:flex; flex-wrap:wrap; align-items:center; gap:6px; 
   header svg { animation:arrive .55s ease-out }
   @keyframes arrive { from { transform:translateX(-28%) } }
 }
+
+#keys { margin-top:auto; background:var(--line); padding:4px 2px; user-select:none; touch-action:manipulation }
+#keys div { display:flex; justify-content:center }
+#keys button { width:10%; font-size:18px; border:2px solid var(--line); border-radius:9px; background:var(--sheet) }
+#keys button[aria-label] { width:20%; color:var(--go) }
+#keys div:last-child button { flex:1; font-size:14px }
+#keys div:last-child button:first-child { color:var(--go) }
+#keys div:last-child button:last-child { background:var(--sun); color:var(--night) }
+#keys button:active { background:var(--pick) }

@@ -4,13 +4,11 @@ const SQUEEZE = 0.9744;
 export const M = 1.106;
 export const wx = (lon) => lon * SQUEEZE, wy = (lat) => -lat;
 
-const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
-// The unpacking worker loads this file too, and has no matchMedia.
-const still = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)");
 /** The way a spring without bounce settles: quick at first, then gently into place. */
 const settle = (t) => (t >= 1 ? 1 : 1 - (1 + 7 * t) * Math.exp(-7 * t));
 
 export function createMap(canvas, engine, onStop) {
+  const still = matchMedia("(prefers-reduced-motion: reduce)");
   const t = engine.t, c = engine.chart(), g = canvas.getContext("2d");
   const over = document.getElementById("fleet"), fleet = over.getContext("2d");
   let cx = wx(7759500), cy = wy(1297300), k = 0.031;
@@ -40,7 +38,7 @@ export function createMap(canvas, engine, onStop) {
       const a = t.place[t.edFrom[e]], b = t.place[t.edTo[e]];
       if (a === b || calls[e] < 5 || calls[e] < Math.min(100, t.weight[a] / 10, t.weight[b] / 10)) continue;
       const key = Math.min(a, b) * t.stops + Math.max(a, b);
-      if (!links.has(key) || calls[e] > calls[links.get(key)]) links.set(key, e);
+      if (calls[e] > (calls[links.get(key)] || 0)) links.set(key, e);
     }
     const path = kinds[2];
     for (const e of links.values()) {
@@ -55,13 +53,15 @@ export function createMap(canvas, engine, onStop) {
 
   /** Visit the bends of an edge and its last stop. */
   function edge(e, visit) {
-    const b = t.edTo[e];
     for (let i = t.edAt[e]; i < t.edAt[e + 1]; i++) visit([wx(t.ptLon[i] * t.grid), wy(t.ptLat[i] * t.grid)]);
-    visit(at(b));
+    visit(at(t.edTo[e]));
   }
 
   function theme() {
-    col = Object.fromEntries(["land", "water", "park", "road", "rail", "metro", "bus", "ink", "mute", "sheet", "go", "stop", "dot"].map((n) => [n, css("--" + n)]));
+    const style = getComputedStyle(canvas);
+    col = {};
+    for (const n of "land water park road rail metro bus ink mute sheet go stop dot".split(" "))
+      col[n] = style.getPropertyValue("--" + n);
     draw();
   }
 
@@ -96,21 +96,24 @@ export function createMap(canvas, engine, onStop) {
     const [water, park, trunk, rail, metro] = kinds;
     g.fillStyle = col.park; g.fill(park, "evenodd");
     g.fillStyle = col.water; g.fill(water, "evenodd");
-    const stroke = (p, c, width) => { g.strokeStyle = c; g.lineWidth = width * px; g.stroke(p); };
+    const stroke = (p, c, width, dash = []) => {
+      g.setLineDash(dash);
+      g.strokeStyle = c; g.lineWidth = width * px; g.stroke(p);
+    };
 
     // Grow the casing with zoom, then cap it so it stays below stop markers.
     const width = Math.min(9, 16 * k + 0.6);
     stroke(trunk, col.road, width + 2);
     stroke(trunk, col.bus, width);
-    g.setLineDash([4 * px, 4 * px]); stroke(rail, col.rail, 0.9); g.setLineDash([]);
+    stroke(rail, col.rail, 0.9, [4 * px]);
     stroke(metro, col.metro, Math.min(2.4, width));
     if (map.trip) {
-      g.setLineDash([1 * px, 6 * px]); stroke(map.trip.walks, col.ink, 3); g.setLineDash([]);
+      stroke(map.trip.walks, col.ink, 3, [px, 6 * px]);
       // Trace the actual route once, in travel order.
       const { rides, long, since } = map.trip;
       const f = still.matches ? 1 : settle((performance.now() - since) / 950);
-      g.setLineDash([long * f, long]);
-      stroke(rides, col.sheet, 9); stroke(rides, col.go, 5);
+      const dash = [long * f, long];
+      stroke(rides, col.sheet, 9, dash); stroke(rides, col.go, 5, dash);
       g.setLineDash([]);
       if (f < 1) draw();
     }
@@ -176,7 +179,7 @@ export function createMap(canvas, engine, onStop) {
   /** Keep simulated buses clear of stop markers and labels. */
   function crowd() {
     const g = fleet, when = map.now();
-    if (!w || !col) return;
+    if (!w) return;
     g.setTransform(d, 0, 0, d, 0, 0);
     g.clearRect(0, 0, w, h);
     if (!when) return;
@@ -221,8 +224,11 @@ export function createMap(canvas, engine, onStop) {
   function fit(pts, least = 700, pad = 150) {
     bounds = [pts, least, pad];
     if (!w) return;
-    const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
-    const a = Math.min(...xs), b = Math.max(...xs), c = Math.min(...ys), d = Math.max(...ys);
+    const range = i => {
+      const values = pts.map(p => p[i]);
+      return [Math.min(...values), Math.max(...values)];
+    };
+    const [a,b] = range(0), [c,d] = range(1);
     const scale = Math.min(1.2, (w - 80) / Math.max(b - a, least), Math.max(60, h - pad) / Math.max(d - c, least));
     motion = { since: still.matches ? -1e9 : performance.now(), from: [cx, cy, Math.log(k)], to: [(a + b) / 2, (c + d) / 2, Math.log(scale)] };
     draw();
@@ -254,9 +260,7 @@ export function createMap(canvas, engine, onStop) {
       };
       for (let q = l.on; q < l.off; q++) edge(t.sqEdge[q], append);
       if (i) walk(t.sqStop[j.legs[i - 1].off], t.sqStop[l.on]);
-      pin(t.sqStop[l.on], true);
-      for (let q = l.on + 1; q < l.off; q++) pin(t.sqStop[q], false);
-      pin(t.sqStop[l.off], true);
+      for (let q = l.on; q <= l.off; q++) pin(t.sqStop[q], q === l.on || q === l.off);
     });
     if (j.walkOut) walk(t.sqStop[j.legs.at(-1).off], to);
     pins.sort((a, b) => b.big - a.big);
@@ -268,9 +272,9 @@ export function createMap(canvas, engine, onStop) {
   function listen() {
     const on = new Map();
     let moved = 0, gap = 0;
-    const where = (e) => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
-    canvas.addEventListener("pointerdown", (e) => { map.moved = true; motion = null; canvas.setPointerCapture(e.pointerId); on.set(e.pointerId, where(e)); if (on.size === 1) moved = 0; gap = 0; });
-    canvas.addEventListener("pointermove", (e) => {
+    const where = e => [e.offsetX, e.offsetY];
+    canvas.onpointerdown = e => { map.moved = true; motion = null; canvas.setPointerCapture(e.pointerId); on.set(e.pointerId, where(e)); if (on.size === 1) moved = 0; gap = 0; };
+    canvas.onpointermove = e => {
       const was = on.get(e.pointerId);
       if (!was) return;
       const now = where(e);
@@ -280,14 +284,12 @@ export function createMap(canvas, engine, onStop) {
       const [p, q] = [...on.values()], d = Math.hypot(p[0] - q[0], p[1] - q[1]);
       if (gap) zoom(d / gap, (p[0] + q[0]) / 2, (p[1] + q[1]) / 2);
       gap = d;
-    });
-    const up = (e) => {
+    };
+    canvas.onpointerup = canvas.onpointercancel = e => {
       const p = on.get(e.pointerId);
       on.delete(e.pointerId); gap = 0;
       if (p && !on.size && moved < 8 && e.type === "pointerup") tap(...p);
     };
-    canvas.addEventListener("pointerup", up);
-    canvas.addEventListener("pointercancel", up);
     canvas.addEventListener("wheel", (e) => {
       e.preventDefault();
       // A pinch on a laptop's touchpad arrives as a wheel with ctrl held, in small steps.

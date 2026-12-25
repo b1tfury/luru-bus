@@ -5,13 +5,13 @@ import fs from "node:fs";
 import zlib from "node:zlib";
 import { createRequire } from "node:module";
 import { regressions } from "./regressions.mjs";
-import { keyboardChecks } from "./keyboard.mjs";
+import { keyboardChecks, keypadChecks } from "./keyboard.mjs";
 import { nearbyChecks } from "./nearby.mjs";
 import { locationChecks } from "./location.mjs";
 import { serve } from "../tools/serve.mjs";
 
 const { chromium } = createRequire(import.meta.url)("playwright");
-const LIMIT = 256_370; // bytes to download, gzipped (zlib builds vary)
+const LIMIT = 256_360; // bytes to download, gzipped (zlib builds vary)
 const SIZES = {
   "phone-small": [320, 568, 1], phone: [390, 844, 1], "phone-large": [430, 932, 1], "phone-side": [844, 390, 1],
   "tablet": [820, 1180, 1], "tablet-side": [1180, 820, 1], laptop: [1440, 900, 0], desktop: [1920, 1080, 0],
@@ -77,6 +77,7 @@ async function offline(base) {
   await cold.goto(site.url + "#day=mon&at=15:00");
   await ready(cold);
   await cold.fill("#from", "906CET");
+  expect(!await cold.isVisible("#keys"), `offline at ${base}: keypad on a non-touch device`);
   await cold.press("#from", "Enter");
   expect((await cold.innerText("#out")).includes("906CET"), `offline at ${base}: missing stop board`);
   await cold.fill("#to", "9AEB54");
@@ -106,6 +107,7 @@ await regressions(browser, site.url);
 await locationChecks(browser, site.url);
 await nearbyChecks(browser);
 await keyboardChecks(browser, site.url);
+await keypadChecks(browser);
 site.close();
 await Promise.all(["/", "/luru-bus/"].map(offline));
 await browser.close();

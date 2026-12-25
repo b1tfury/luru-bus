@@ -37,9 +37,18 @@ results the full screen. Show the chosen route above its timeline. Tap or drag *
 to expand. At 700 px and up, put the map beside the list.
 Use 46 px controls, visible keyboard focus and labels for icons. Respect reduced motion.
 
-While suggestions are open, fit `#sheet.typing` to the visible area above the keyboard.
-Keep both fields in place, hide the header and time controls, and scroll only the
-matches. Restore the usual layout after selection or dismissal.
+## Stop entry
+
+Use the compact keypad on touchscreens with at least 500 CSS px of visible height.
+Keep digits in their own row for stop IDs. Use **Next** for the origin and **Search**
+for the destination. Keep **Phone keys** visible for other languages and native input.
+Preserve text and selection when switching, and remember the choice for both fields
+until reload. Use native input on shorter screens and non-touch devices.
+
+While typing, fit `#sheet.typing` to the visible area. Keep both fields and the keys
+in place, hide the header and time controls, and let the list scroll. Restore the
+usual layout after selection or dismissal. Both keyboards use the same search fields
+and highlighted match.
 
 ## Map at each zoom
 

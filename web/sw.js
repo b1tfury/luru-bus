@@ -1,6 +1,6 @@
 const VERSION = "dev";
 const cache = "bus-" + VERSION;
-const files = ["./", "app.js", "style.css", "bus.wasm", "icon.svg", "manifest.webmanifest"];
+const files = ["./", "app.js", "bus.wasm", "icon.svg", "manifest.webmanifest"];
 
 self.oninstall = e => e.waitUntil(caches.open(cache).then(c =>
   c.addAll(files.map(f => new Request(f, { cache: "reload" })))));
@@ -12,5 +12,5 @@ self.onmessage = e => { if (e.data === "update") self.skipWaiting(); };
 self.onfetch = e => {
   const r = e.request;
   if (r.method === "GET" && new URL(r.url).origin === location.origin)
-    e.respondWith(caches.open(cache).then(c => c.match(r.mode === "navigate" ? "./" : r, { ignoreSearch: true })).then(hit => hit ?? fetch(r)));
+    e.respondWith(caches.match(r.mode === "navigate" ? "./" : r, {cacheName:cache, ignoreSearch:true}).then(hit => hit ?? fetch(r)));
 };

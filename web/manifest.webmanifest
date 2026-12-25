@@ -1,5 +1,1 @@
-{
-  "name": "Bengaluru bus times, offline", "short_name": "Luru Bus", "start_url": "./", "display": "standalone",
-  "background_color": "#191947", "theme_color": "#191947",
-  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
-}
+{"name":"Bengaluru bus times, offline","short_name":"Luru Bus","start_url":"./","display":"standalone","background_color":"#191947","theme_color":"#191947","icons":[{"src":"icon.svg","sizes":"any","type":"image/svg+xml"}]}
