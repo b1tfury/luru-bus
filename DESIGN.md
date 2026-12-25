@@ -1,0 +1,42 @@
+# Luru Bus design guide
+
+**Help someone at a bus stop decide when to leave and which bus to catch.**
+Start with the rider’s question. Reuse the matching pattern in [the page](web/index.html)
+or [the results code](web/app.js).
+
+| When the rider wants to… | Use | Show first |
+| --- | --- | --- |
+| Find a stop | `.ends`, `#hits` | From and To, with swap. Use locality and stop ID to distinguish similar names. |
+| See what leaves here | `showBoard()` | With only From filled, show departures, route numbers and destinations. Keep **Near me** available. |
+| Compare trips | `row()`, `.bus` | Leave time → arrival, duration, then route and walk or change instructions. Highlight the first choice with `.next`. |
+| Follow a trip | `detail()`, `.stops` | Match the map to the chosen bus. List stops in order. **All buses** returns focus to the row. |
+
+**Example · Town Hall to Bengaluru Dairy Circle**
+
+> **15:04 → 15:22** · 18 min<br>
+> **KBS-3A** · Walk 6 min to Corporation · Board 15:10
+
+Count down to leaving on foot. Include the walk in the duration. Label timetable results
+**Scheduled** and moving buses **Simulation**. Playback keeps the search time and selection intact.
+
+## Use the existing styles
+
+Use the variables in [style.css](web/style.css) so both themes work. Keep colours solid.
+
+| Use | For |
+| --- | --- |
+| `--night` and `--sun` | Navy header and yellow swap button. Use navy on yellow for route numbers (`.plate`). |
+| `--sheet`, `--ink`, `--mute`, `--line` | Reading surface, main text, supporting text and dividers |
+| `--go` | Actions, selected route and timeline. Use `.tag` for service labels like **AC Airport**. |
+| `--pick` | Soft background for the highlighted result or suggestion |
+| System font and `--pad` | 21 px bold result times, 16 px body, 14 px notes. Align rows to the same side padding. |
+
+Below 700 px, give search and results the full screen. Show the map above the timeline
+or expand it with a tap or drag. At 700 px and up, put the map beside the list.
+Use 46 px controls, visible keyboard focus and labels for icons. Respect reduced motion.
+
+## Before shipping
+
+Run `npm run check`. Inspect the screenshots in `out/shots/` in both themes,
+especially at 320 px. Try a fresh search offline. When a shared pattern changes,
+update this guide alongside it. See [AGENTS.md](AGENTS.md) for setup and checks.

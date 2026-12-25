@@ -21,26 +21,11 @@ sizes in light and dark to `out/shots/`. Look at them after every visual change.
 
 If your environment cuts the network after setup, run the first three commands in the setup script.
 
-## The open task: redesign the page
+## Page design
 
-The current look works but is bland, and it is not good enough on phones. What is wanted:
-
-- A design with character, made for phones first. It should feel like an app, not a form over a map.
-- Solid colours. No gradients.
-- It must also look right on small phones, phones held sideways, iPads, MacBooks and Windows
-  laptops and monitors.
-- A smaller download than today.
-
-Known weak points on a phone:
-
-- The question form always takes about 190 px, even once it is answered. With the map above it,
-  only three or four buses fit on the screen.
-- The map is always in view, even when the list matters more.
-- Long stop and route names wrap badly in the rows.
-- The time and day use the browser's plain controls.
-- Nothing remembers the places a person uses often.
-
-Feel free to replace the layout, markup, styles and interactions entirely.
+Read [DESIGN.md](DESIGN.md) before changing the page. Reuse the existing patterns and
+update the guide when a shared pattern changes. Keep bus search first on phones, use
+solid colours and check small phones, landscape, tablets and desktops in both themes.
 
 ## Where things are
 
@@ -68,8 +53,8 @@ What `engine.js` offers:
    from another site: no web fonts, analytics, map tiles or CDN scripts.
 2. **Works at any path.** It runs at `/luru-bus/` and at the root of its own domain, so every URL
    in the page, the manifest and the service worker is relative.
-3. **Small.** `npm run check` fails above 257,000 bytes gzipped. Most of that is data, so the page has
-   about 17,000 bytes. Lower the limit in `test/ui.mjs` when you make the app smaller. Don't raise it.
+3. **Small.** `npm run check` enforces the gzip budget in [test/ui.mjs](test/ui.mjs). Most of that is
+   data, leaving about 16 KB for the page. Lower the limit when you make the app smaller. Don't raise it.
    No frameworks.
 4. **Honest about times.** They are timetable times, not live. Say so wherever a time could be
    taken for a live one, moving buses included. Keep the note that later stops are estimates and

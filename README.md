@@ -26,7 +26,8 @@ The whole app is a download of about 256 KB. After the first visit it needs no n
 - A bus ID, such as `KBS-1K/A/1415`, is the route, the direction (A or B) and the time the trip
   leaves its first stop. The feed does not say which vehicle runs a trip.
 
-To change the page or have a coding agent do it, start with `AGENTS.md`.
+For page changes, see the [design guide](DESIGN.md) for which patterns to use and
+[AGENTS.md](AGENTS.md) for setup and checks.
 
 ## Build
 
