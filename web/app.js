@@ -6,6 +6,7 @@ const PAGE = typeof document !== "undefined";
 
 const $ = (id) => document.getElementById(id);
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+const ends = ["from", "to"];
 const CLASS = ["", "Express", "AC Vajra", "AC Airport", "Express", "AC Vajra"];
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
 
@@ -40,7 +41,7 @@ function shown() {
 function play() {
   run = run ? null : { day: state.day, at: state.at, since: performance.now() };
   map.playing = !!run;
-  $("play").setAttribute("aria-pressed", !!run);
+  $("play").ariaPressed = !!run;
   map.beat();
 }
 const hm = s => new Date(s * 1000).toISOString().slice(11, 16);
@@ -67,11 +68,11 @@ function near(s) {
   return chart.name(i);
 }
 
-const plate = (p) => el("span", { className: "plate", textContent: t.routeName(t.paRoute[p]) });
+const plate = (p) => el("span", { className: "plate" }, t.routeName(t.paRoute[p]));
 function kind(p) {
   const bits = t.rtClass[t.paRoute[p]];
   const i = [3, 2, 5, 4, 1].find((b) => bits >> b & 1);
-  return i && !(bits & 1) ? [el("span", { className: "tag", textContent: CLASS[i] })] : [];
+  return i && !(bits & 1) ? [el("span", { className: "tag" }, CLASS[i])] : [];
 }
 const terminal = p => t.sqStop[t.paSeq[p + 1] - 1];
 const last = p => name(terminal(p));
@@ -89,9 +90,8 @@ function busId(p, trip) {
 
 const link = (url, label) => el("a", {href:"https://" + url, target:"_blank", rel:"noreferrer"}, label);
 function about() {
-  const d = String(t.date);
   return el("details", {}, el("summary", {}, "Timetable & credits"),
-    note("BMTC timetable · " + d.replace(/(....)(..)(..)/, "$1-$2-$3") +
+    note("BMTC timetable · " + String(t.date).replace(/(....)(..)(..)/, "$1-$2-$3") +
       ". Later stops are estimates. Public holidays are not marked. Map dots simulate scheduled buses, not live locations."),
     note(link("github.com/Vonter/bmtc-gtfs","bmtc-gtfs"), " · © ", link("www.openstreetmap.org/copyright","OpenStreetMap contributors"), " · ",
       link("overturemaps.org/","Overture Maps Foundation"), " · ", link("opendatacommons.org/licenses/odbl/1-0/","ODbL"), ". Not an official BMTC app."));
@@ -227,7 +227,7 @@ function detail(j, back) {
     }
     const start = t.sqStop[t.paSeq[l.pattern]];
     out.push(el("section", { className: "leg" },
-      el("header", {}, plate(l.pattern), ...kind(l.pattern), el("span", { textContent: "to " + last(l.pattern) })),
+      el("header", {}, plate(l.pattern), ...kind(l.pattern), el("span", {}, "to " + last(l.pattern))),
       note(`Bus ID ${busId(l.pattern, l.trip)}. Leaves ${t.stopName(start)} at ${hm(t.trStart[l.trip] * 60)}. `), list));
   });
   if (j.walkOut) out.push(note(`Walk ${mins(j.walkOut)} to ${t.stopName(state.to)}.`));
@@ -261,22 +261,24 @@ function suggest(input) {
   chosen = 0;
   const open = !!(q || picks.length);
   $("hits").replaceChildren(...picks.map((s, i) => {
-    const li = el("li", { id: "hit" + i, role: "option", onclick: () => pick(s), onpointerdown: e => e.preventDefault() },
+    return el("li", { id: "hit" + i, role: "option", ariaSelected: !i, onclick: () => pick(s), onpointerdown: e => e.preventDefault() },
       name(s), el("small", {}, near(s) + " · " + t.stopId(s)));
-    li.setAttribute("aria-selected", !i);
-    return li;
   }));
   $("hits").scrollTop = 0;
   if (q && !picks.length) $("hits").append(el("li", {}, "No match. Try a nearby stop or ID."));
-  $("hits").hidden = !open;
-  $("out").hidden = open;
-  input.setAttribute("aria-expanded", open);
+  toggleHits(open);
+  input.ariaExpanded = open;
   if (picks.length) input.setAttribute("aria-activedescendant", "hit0"); else input.removeAttribute("aria-activedescendant");
 }
+function toggleHits(open) {
+  $("hits").hidden = !open;
+  $("out").hidden = open;
+  sheet().toggle("typing", open);
+}
 function closeHits() {
-  $("hits").hidden = true; $("out").hidden = false;
-  for (const k of ["from", "to"]) {
-    $(k).setAttribute("aria-expanded", false);
+  toggleHits(false);
+  for (const k of ends) {
+    $(k).ariaExpanded = false;
     $(k).removeAttribute("aria-activedescendant");
     $(k).value = state[k] < 0 ? "" : name(state[k]);
   }
@@ -291,10 +293,10 @@ function pick(s, k = field.id) {
 }
 function choose(step) {
   if ($("hits").hidden || !picks.length) return;
-  $("hit" + chosen).setAttribute("aria-selected", false);
+  $("hit" + chosen).ariaSelected = false;
   chosen = (chosen + step + picks.length) % picks.length;
   const li = $("hit" + chosen);
-  li.setAttribute("aria-selected", true); li.scrollIntoView({ block: "nearest" });
+  li.ariaSelected = true; li.scrollIntoView({ block: "nearest" });
   field.setAttribute("aria-activedescendant", li.id);
 }
 
@@ -308,7 +310,7 @@ function save() {
 }
 function restore() {
   const q = new URLSearchParams(location.hash.slice(1));
-  for (const k of ["from", "to"]) {
+  for (const k of ends) {
     const s = q.get(k) ? t.stopById(q.get(k).toUpperCase()) : -1;
     state[k] = s < 0 ? -1 : t.place[s];
   }
@@ -320,13 +322,13 @@ function restore() {
 function expand(low = false) {
   if (!low && run) play();
   sheet().toggle("low", low);
-  $("grip").setAttribute("aria-expanded",low);
-  $("grip").setAttribute("aria-label", low ? "Back to buses" : "Map");
+  $("grip").ariaExpanded = low;
+  $("grip").ariaLabel = low ? "Back to buses" : "Map";
 }
 
 /** Unpacked data from an earlier visit, or a fresh unpacking that is then kept. */
 async function unpacked(bytes) {
-  const id = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].slice(0, 8).map((b) => b.toString(16).padStart(2, "0")).join("");
+  const id = new DataView(await crypto.subtle.digest("SHA-256", bytes)).getBigUint64(0).toString(16).padStart(16, "0");
   const parts = ["arena", "index", "chart"], url = (p) => `unpacked/${id}/${p}`;
   const store = await globalThis.caches?.open("unpacked").catch(() => null);
   if (store) {
@@ -363,19 +365,27 @@ async function start() {
   });
   chart = map.c;
   map.now = shown;
-  const typing = document.activeElement;
-  const query = typing.value;
+  const typing = document.activeElement, query = typing.value;
   restore(); search();
   wire();
   locate();
-  if (typing === $("from") || typing === $("to")) {
+  if (ends.includes(typing.id)) {
     typing.value = query;
     suggest(typing);
   }
 }
 
 function wire() {
-  for (const k of ["from", "to"]) {
+  // A software keyboard can move and shrink only the visible part of the page.
+  const view = window.visualViewport;
+  if (view) {
+    const size = () => {
+      document.body.style.cssText = `--y:${view.offsetTop}px;--h:${view.height}px`;
+    };
+    view.onresize = view.onscroll = size;
+    size();
+  }
+  for (const k of ends) {
     const i = $(k);
     i.onfocus = () => i.select();
     i.oninput = () => suggest(i);

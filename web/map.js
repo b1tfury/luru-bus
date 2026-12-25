@@ -14,7 +14,7 @@ export function createMap(canvas, engine, onStop) {
   const t = engine.t, c = engine.chart(), g = canvas.getContext("2d");
   const over = document.getElementById("fleet"), fleet = over.getContext("2d");
   let cx = wx(7759500), cy = wy(1297300), k = 0.031;
-  let w, h, d, col, kinds, local, stops, bounds, motion, labels;
+  let w, h, d, col, kinds, stops, bounds, motion, labels;
   let queued, frame, next, pins = [], targets = [];
   const at = (s) => [wx(t.stLon[s]), wy(t.stLat[s])];
   const map = { c, beat, draw, fit, journey, theme, zoom };
@@ -35,32 +35,29 @@ export function createMap(canvas, engine, onStop) {
     const calls = new Int32Array(t.edges), links = new Map();
     for (let p = 0; p < t.patterns; p++)
       for (let i = t.paSeq[p]; i < t.paSeq[p + 1] - 1; i++) calls[t.sqEdge[i]] += t.paTrip[p + 1] - t.paTrip[p];
+    // Omit rare services and small variations at busy hubs from the backdrop.
     for (let e = 0; e < t.edges; e++) {
       const a = t.place[t.edFrom[e]], b = t.place[t.edTo[e]];
-      if (a === b || calls[e] < 5 && Math.max(t.weight[a], t.weight[b]) > 150) continue;
+      if (a === b || calls[e] < 5 || calls[e] < Math.min(100, t.weight[a] / 10, t.weight[b] / 10)) continue;
       const key = Math.min(a, b) * t.stops + Math.max(a, b);
       if (!links.has(key) || calls[e] > calls[links.get(key)]) links.set(key, e);
     }
-    local = new Path2D();
-    const trunk = kinds[2];
+    const path = kinds[2];
     for (const e of links.values()) {
       const a = t.edFrom[e], b = t.edTo[e];
       // A long hop without bends is poor evidence for a road.
       if (t.edAt[e] === t.edAt[e + 1] && Math.hypot(t.stLat[a] - t.stLat[b], t.stLon[a] - t.stLon[b]) > 2500) continue;
-      const path = calls[e] >= 100 ? trunk : local;
-      const points = [];
       path.moveTo(...at(a));
-      edge(points, e);
-      for (const point of points) path.lineTo(...point);
+      edge(e, point => path.lineTo(...point));
     }
     stops = Array.from(t.weight.keys()).sort((a, b) => t.weight[t.place[b]] - t.weight[t.place[a]]);
   }
 
-  /** Adds the bends of an edge and its last stop to a list of points. */
-  function edge(pts, e) {
+  /** Visit the bends of an edge and its last stop. */
+  function edge(e, visit) {
     const b = t.edTo[e];
-    for (let i = t.edAt[e]; i < t.edAt[e + 1]; i++) pts.push([wx(t.ptLon[i] * t.grid), wy(t.ptLat[i] * t.grid)]);
-    pts.push(at(b));
+    for (let i = t.edAt[e]; i < t.edAt[e + 1]; i++) visit([wx(t.ptLon[i] * t.grid), wy(t.ptLat[i] * t.grid)]);
+    visit(at(b));
   }
 
   function theme() {
@@ -102,8 +99,7 @@ export function createMap(canvas, engine, onStop) {
     const stroke = (p, c, width) => { g.strokeStyle = c; g.lineWidth = width * px; g.stroke(p); };
 
     // Grow the casing with zoom, then cap it so it stays below stop markers.
-    const width = Math.min(13, 20 * k + 0.6);
-    stroke(local, col.road, width * 0.42);
+    const width = Math.min(9, 16 * k + 0.6);
     stroke(trunk, col.road, width + 2);
     stroke(trunk, col.bus, width);
     g.setLineDash([4 * px, 4 * px]); stroke(rail, col.rail, 0.9); g.setLineDash([]);
@@ -206,9 +202,9 @@ export function createMap(canvas, engine, onStop) {
   /** Moves the view a step towards where `fit` wants it. */
   function glide() {
     if (!motion) return;
-    const go = motion;
-    const f = settle((performance.now() - go.since) / 900), mix = (a, b) => a + (b - a) * f;
-    cx = mix(go.from[0], go.to[0]); cy = mix(go.from[1], go.to[1]); k = Math.exp(mix(go.from[2], go.to[2]));
+    const { since, from, to } = motion;
+    const f = settle((performance.now() - since) / 900), mix = (a, b) => a + (b - a) * f;
+    cx = mix(from[0], to[0]); cy = mix(from[1], to[1]); k = Math.exp(mix(from[2], to[2]));
     if (f < 1) draw(); else motion = null;
   }
 
@@ -249,14 +245,14 @@ export function createMap(canvas, engine, onStop) {
     const walk = (a, b) => { if (a !== b) { walks.moveTo(...at(a)); walks.lineTo(...at(b)); } };
     if (j.walkIn) walk(from, t.sqStop[j.legs[0].on]);
     j.legs.forEach((l, i) => {
-      const p = [at(t.sqStop[l.on])];
-      for (let q = l.on; q < l.off; q++) edge(p, t.sqEdge[q]);
-      rides.moveTo(...p[0]);
-      for (let n = 1; n < p.length; n++) {
-        const [x, y] = p[n];
-        rides.lineTo(x, y);
-        long += Math.hypot(x - p[n - 1][0], y - p[n - 1][1]);
-      }
+      let prev = at(t.sqStop[l.on]);
+      rides.moveTo(...prev);
+      const append = point => {
+        rides.lineTo(...point);
+        long += Math.hypot(point[0] - prev[0], point[1] - prev[1]);
+        prev = point;
+      };
+      for (let q = l.on; q < l.off; q++) edge(t.sqEdge[q], append);
       if (i) walk(t.sqStop[j.legs[i - 1].off], t.sqStop[l.on]);
       pin(t.sqStop[l.on], true);
       for (let q = l.on + 1; q < l.off; q++) pin(t.sqStop[q], false);

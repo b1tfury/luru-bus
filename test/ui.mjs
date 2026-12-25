@@ -5,6 +5,7 @@ import fs from "node:fs";
 import zlib from "node:zlib";
 import { createRequire } from "node:module";
 import { regressions } from "./regressions.mjs";
+import { keyboardChecks } from "./keyboard.mjs";
 import { nearbyChecks } from "./nearby.mjs";
 import { locationChecks } from "./location.mjs";
 import { serve } from "../tools/serve.mjs";
@@ -104,6 +105,7 @@ await Promise.all(Array.from({ length: 4 }, async () => { while (jobs.length) aw
 await regressions(browser, site.url);
 await locationChecks(browser, site.url);
 await nearbyChecks(browser);
+await keyboardChecks(browser, site.url);
 site.close();
 await Promise.all(["/", "/luru-bus/"].map(offline));
 await browser.close();

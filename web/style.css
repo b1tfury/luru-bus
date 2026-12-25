@@ -70,12 +70,13 @@ h2 { font-size:14px; margin:21px 0 6px; letter-spacing:1.2px; text-transform:upp
 .shortcut,#hits li,.bus { position:relative; text-align:left; display:block; width:100%; padding:13px 22px 13px 50px; border-bottom:1px solid var(--line); font-weight:600 }
 .shortcut:before { content:""; position:absolute; left:0; top:calc(50% - 18px); width:36px; height:36px; background:url(icon.svg) center/contain }
 .shortcut:after,.bus:after { content:"›"; position:absolute; right:4px; top:calc(50% - 18px); color:var(--mute); font:28px system-ui }
-#hits li { padding-left:6px }
+#hits li { padding:7px 6px }
 #hits [aria-selected=true],.shortcut:hover,.bus:hover,.next { background:var(--pick) }
 summary { padding:16px 0 }
 #out>small { margin-bottom:10px }
-.compact #ask header, #sheet:has(#hits:not([hidden])) #ask header { display:none }
-.compact input { height:46px }
+.compact #ask header,.typing #ask header,.typing nav { display:none }
+.typing #ask { padding-block:6px }
+.compact input,.typing input { height:46px }
 .compact label { font-size:0 }
 .compact label:before { margin:0 }
 nav small { color:#dedcff; font-size:12px; order:1 }
@@ -106,7 +107,7 @@ strong,.leg header { display:flex; flex-wrap:wrap; align-items:center; gap:6px; 
   /* On a phone, preview a location or a trip above the sheet. */
   #sheet:has(.leg,.here),#sheet.low { border-radius:18px 18px 0 0 }
   #sheet:has(.leg,.here) { top:35% }
-  @media(max-height:510px) { #sheet:has(.here):not(.low) { top:0 } }
+  @media(max-height:510px) { #sheet:has(.here) { top:0 } }
   body:has(#sheet:not(.low) :is(.leg,.here)) canvas { width:100%; height:36% }
   #sheet:has(.here) header { display:none }
   #sheet:has(.leg) .ends { display:none }
@@ -124,6 +125,7 @@ strong,.leg header { display:flex; flex-wrap:wrap; align-items:center; gap:6px; 
   canvas { width:calc(100% - var(--side)) }
   #grip { display:none }
 }
+#sheet.typing { top:var(--y,0); height:var(--h,100%); border-radius:0 }
 @media(max-height:510px) {
   #ask header { display:none }
   #ask { padding-top:6px }

@@ -37,9 +37,13 @@ results the full screen. Show the chosen route above its timeline. Tap or drag *
 to expand. At 700 px and up, put the map beside the list.
 Use 46 px controls, visible keyboard focus and labels for icons. Respect reduced motion.
 
+While suggestions are open, fit `#sheet.typing` to the visible area above the keyboard.
+Keep both fields in place, hide the header and time controls, and scroll only the
+matches. Restore the usual layout after selection or dismissal.
+
 ## Map at each zoom
 
-- **City** · Keep local links faint. Give busy corridors one outlined line per pair of places. Use `--road` for edges and `--bus` for the centre.
+- **City** · Use a single backdrop of main corridors. Skip rare variants that double back under busy routes. Use `--road` for edges and `--bus` for the centre. Cap the centre at 9 px when zooming in.
 - **Neighbourhood** · Show stop rings before names. Put a name above or below a stop where it clears markers, controls and other names. Hide simulated dots that cover them.
 - **Trip** · Draw the selected shape in `--go`. Give boarding and alighting points first choice of label position. Keep their coordinates fixed.
 - **Nearby** · Fade large accuracy circles as you zoom in. Only suggest the nearest stop automatically with accuracy of 100 m or better. Keep street directions an explicit external action.
